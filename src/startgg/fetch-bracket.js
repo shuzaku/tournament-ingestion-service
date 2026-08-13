@@ -1,0 +1,277 @@
+// Phase 3 — pulls entrants, sets, and standings for a matched tournament's
+// start.gg event, and upserts them into tournament-entrants / tournament-sets
+// / tournament-standings.
+//
+// Entrants + standings query shapes verified against developer.start.gg docs
+// (event-entrants, event-standings examples). The sets query's pagination
+// envelope (`sets(page, perPage, sortType: STANDARD) { pageInfo { total }
+// nodes { id slots { id entrant { id name } } } }`) is also verified from the
+// docs; the additional per-set fields below (`fullRoundText`, `winnerId`,
+// `completedAt`, `displayScore`) are commonly-documented start.gg Set fields
+// but weren't individually re-checked live — if fetch-bracket throws a
+// GraphQL "cannot query field" error on first real run, check these against
+// developer.start.gg/reference/query.doc.html and adjust.
+//
+// Respects the 1000-objects-per-request cap by keeping perPage modest (75)
+// even though nested fields here are shallow.
+const { gql } = require('./client');
+const TournamentEntrant = require('../../models/tournament-entrants');
+const TournamentSet = require('../../models/tournament-sets');
+const TournamentStanding = require('../../models/tournament-standings');
+const { linkEntrantToPlayer } = require('../matching/link-players');
+
+const PER_PAGE = 75;
+
+// `participants { id gamerTag player { id } }` — `participants.id` is a
+// per-tournament-registration Participant record (a NEW one is created every
+// time someone registers for a tournament, even the same real person), so
+// it's NOT usable as a cross-tournament identity — see StartggParticipantId
+// below, kept only for reference/debugging. `participants.player.id` is
+// start.gg's actual account-level Player id, stable across every tournament
+// that account ever registers for — verified against start.gg's own API
+// docs (developer.start.gg) — and IS what's usable for tying an unresolved
+// (no Fighters-Edge PlayerId) entrant's history together across events. See
+// tournament-entrants.js's StartggPlayerId field and
+// MicroServices/ranking-service's season power ranking, which is what
+// actually needed this distinction.
+const ENTRANTS_QUERY = `
+  query EventEntrants($eventId: ID!, $page: Int!, $perPage: Int!) {
+    event(id: $eventId) {
+      id
+      name
+      entrants(query: { page: $page, perPage: $perPage }) {
+        pageInfo { total totalPages }
+        nodes {
+          id
+          participants { id gamerTag player { id } }
+        }
+      }
+    }
+  }
+`;
+
+const STANDINGS_QUERY = `
+  query EventStandings($eventId: ID!, $page: Int!, $perPage: Int!) {
+    event(id: $eventId) {
+      id
+      standings(query: { page: $page, perPage: $perPage }) {
+        pageInfo { total totalPages }
+        nodes {
+          placement
+          entrant { id name }
+        }
+      }
+    }
+  }
+`;
+
+const SETS_QUERY = `
+  query EventSets($eventId: ID!, $page: Int!, $perPage: Int!) {
+    event(id: $eventId) {
+      id
+      sets(page: $page, perPage: $perPage, sortType: STANDARD) {
+        pageInfo { total }
+        nodes {
+          id
+          fullRoundText
+          winnerId
+          completedAt
+          displayScore
+          slots {
+            id
+            entrant { id name }
+          }
+        }
+      }
+    }
+  }
+`;
+
+async function fetchAllPages(query, eventId, extractNodes, extractPageInfo) {
+  const all = [];
+  let page = 1;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const data = await gql(query, { eventId, page, perPage: PER_PAGE });
+    const nodes = extractNodes(data) || [];
+    all.push(...nodes);
+
+    const pageInfo = extractPageInfo(data);
+    if (!pageInfo || !pageInfo.totalPages || page >= pageInfo.totalPages || nodes.length === 0) break;
+    page += 1;
+  }
+  return all;
+}
+
+// Extracted so scripts/backfill-startgg-player-id.js can re-fetch just the
+// entrant nodes (with their player.id) for an already-synced tournament
+// without duplicating the pagination query.
+async function fetchEntrantNodes(tournamentDoc) {
+  return fetchAllPages(
+    ENTRANTS_QUERY,
+    tournamentDoc.StartggEventId,
+    (d) => d.event && d.event.entrants && d.event.entrants.nodes,
+    (d) => d.event && d.event.entrants && d.event.entrants.pageInfo
+  );
+}
+
+function extractStartggPlayerId(node) {
+  const participant = node.participants && node.participants[0];
+  return participant && participant.player && participant.player.id != null
+    ? Number(participant.player.id)
+    : null;
+}
+
+async function syncEntrants(tournamentDoc) {
+  const entrantNodes = await fetchEntrantNodes(tournamentDoc);
+
+  const idByStartggEntrantId = new Map();
+
+  for (const node of entrantNodes) {
+    const rawName = (node.participants && node.participants[0] && node.participants[0].gamerTag) || 'Unknown';
+    const linkResult = await linkEntrantToPlayer(rawName);
+
+    const doc = await TournamentEntrant.findOneAndUpdate(
+      { TournamentId: tournamentDoc._id, StartggEntrantId: Number(node.id) },
+      {
+        $set: {
+          TournamentId: tournamentDoc._id,
+          StartggEntrantId: Number(node.id),
+          StartggParticipantId: node.participants && node.participants[0] ? Number(node.participants[0].id) : null,
+          StartggPlayerId: extractStartggPlayerId(node),
+          RawName: rawName,
+          PlayerId: linkResult.playerId,
+          MatchConfidence: linkResult.confidence,
+          MatchMethod: linkResult.method,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    idByStartggEntrantId.set(Number(node.id), doc._id);
+  }
+
+  return { count: entrantNodes.length, idByStartggEntrantId };
+}
+
+async function syncStandings(tournamentDoc, idByStartggEntrantId) {
+  const standingNodes = await fetchAllPages(
+    STANDINGS_QUERY,
+    tournamentDoc.StartggEventId,
+    (d) => d.event && d.event.standings && d.event.standings.nodes,
+    (d) => d.event && d.event.standings && d.event.standings.pageInfo
+  );
+
+  for (const node of standingNodes) {
+    if (!node.entrant) continue;
+    const entrantId = idByStartggEntrantId.get(Number(node.entrant.id));
+    if (!entrantId) continue; // entrant not seen in the entrants pass — skip rather than guess
+
+    const entrantDoc = await TournamentEntrant.findById(entrantId);
+
+    await TournamentStanding.findOneAndUpdate(
+      { TournamentId: tournamentDoc._id, EntrantId: entrantId },
+      {
+        $set: {
+          TournamentId: tournamentDoc._id,
+          EntrantId: entrantId,
+          PlayerId: entrantDoc ? entrantDoc.PlayerId : null,
+          Placement: node.placement,
+        },
+      },
+      { upsert: true }
+    );
+
+    if (entrantDoc) {
+      entrantDoc.FinalPlacement = node.placement;
+      await entrantDoc.save();
+    }
+  }
+
+  return { count: standingNodes.length };
+}
+
+// The sets query only exposes pageInfo.total (verified in docs), not
+// totalPages, so this uses a dedicated bounded loop rather than the generic
+// fetchAllPages helper used for entrants/standings (which relies on totalPages).
+async function syncSets(tournamentDoc, idByStartggEntrantId) {
+  let page = 1;
+  let total = Infinity;
+  let seen = 0;
+  const MAX_PAGES = 200; // 200 * 75 = 15,000 sets — generous ceiling, prevents runaway loops
+
+  while (page <= MAX_PAGES) {
+    const data = await gql(SETS_QUERY, { eventId: tournamentDoc.StartggEventId, page, perPage: PER_PAGE });
+    const setsBlock = data.event && data.event.sets;
+    const nodes = (setsBlock && setsBlock.nodes) || [];
+    if (setsBlock && setsBlock.pageInfo && typeof setsBlock.pageInfo.total === 'number') {
+      total = setsBlock.pageInfo.total;
+    }
+    if (nodes.length === 0) break;
+
+    for (const node of nodes) {
+      const slot1 = node.slots && node.slots[0];
+      const slot2 = node.slots && node.slots[1];
+      const entrant1Id = slot1 && slot1.entrant ? idByStartggEntrantId.get(Number(slot1.entrant.id)) : null;
+      const entrant2Id = slot2 && slot2.entrant ? idByStartggEntrantId.get(Number(slot2.entrant.id)) : null;
+      const winnerEntrantId = node.winnerId
+        ? idByStartggEntrantId.get(Number(node.winnerId))
+        : null;
+
+      const [score1, score2] = parseDisplayScore(node.displayScore);
+
+      await TournamentSet.findOneAndUpdate(
+        { TournamentId: tournamentDoc._id, StartggSetId: Number(node.id) },
+        {
+          $set: {
+            TournamentId: tournamentDoc._id,
+            StartggSetId: Number(node.id),
+            RoundText: node.fullRoundText || null,
+            Entrant1Id: entrant1Id || null,
+            Entrant2Id: entrant2Id || null,
+            Entrant1Score: score1,
+            Entrant2Score: score2,
+            WinnerEntrantId: winnerEntrantId || null,
+            CompletedAt: node.completedAt ? new Date(node.completedAt * 1000) : null,
+          },
+        },
+        { upsert: true }
+      );
+    }
+
+    seen += nodes.length;
+    if (seen >= total) break;
+    page += 1;
+  }
+
+  return { count: seen };
+}
+
+// displayScore is typically something like "2 - 0" or "W 2-0" — best-effort
+// parse, falls back to [null, null] rather than guessing on unusual formats
+// (DQs, walkovers, etc.).
+function parseDisplayScore(displayScore) {
+  if (!displayScore) return [null, null];
+  const match = /(-?\d+)\D+(-?\d+)/.exec(displayScore);
+  if (!match) return [null, null];
+  return [Number(match[1]), Number(match[2])];
+}
+
+async function syncBracket(tournamentDoc) {
+  if (!tournamentDoc.StartggEventId) {
+    throw new Error(`Tournament "${tournamentDoc.Name}" has no StartggEventId — run matching first`);
+  }
+
+  const { count: entrantCount, idByStartggEntrantId } = await syncEntrants(tournamentDoc);
+  const { count: standingCount } = await syncStandings(tournamentDoc, idByStartggEntrantId);
+  const { count: setCount } = await syncSets(tournamentDoc, idByStartggEntrantId);
+
+  tournamentDoc.SyncStatus = 'synced';
+  tournamentDoc.LastSyncedAt = new Date();
+  tournamentDoc.EntrantCount = entrantCount;
+  await tournamentDoc.save();
+
+  return { entrantCount, standingCount, setCount };
+}
+
+module.exports = { syncBracket, fetchEntrantNodes, extractStartggPlayerId };

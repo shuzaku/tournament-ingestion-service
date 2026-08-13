@@ -1,0 +1,39 @@
+{
+  "name": "tournament-ingestion-service",
+  "version": "1.0.0",
+  "description": "Discovers fighting-game tournaments on liquipedia.net/fighters and enriches them with brackets/entrants/standings from start.gg, storing results in the shared Fighters-Edge MongoDB.",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "node src/app.js",
+    "dev": "nodemon src/app.js",
+    "discover": "node scripts/run-discovery.js",
+    "discover:gg-uni": "node scripts/run-discovery.js guilty-gear-strive under-night-in-birth-2",
+    "reset-unmatched": "node scripts/reset-unmatched.js",
+    "reset-sync": "node scripts/reset-sync.js",
+    "summarize": "node scripts/summarize.js",
+    "backfill-game-id": "node scripts/backfill-game-id.js",
+    "backfill-images": "node scripts/backfill-images.js",
+    "backfill-startgg-player-id": "node scripts/backfill-startgg-player-id.js",
+    "analyze-review": "node scripts/analyze-review.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "fighting-games",
+    "liquipedia",
+    "start.gg",
+    "tournaments"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "axios": "^0.27.2",
+    "cloudinary": "^2.10.0",
+    "dotenv": "^10.0.0",
+    "mongoose": "^5.6.4",
+    "node-schedule": "^2.1.0",
+    "string-similarity": "^4.0.4"
+  },
+  "devDependencies": {
+    "nodemon": "^2.0.4"
+  }
+}
