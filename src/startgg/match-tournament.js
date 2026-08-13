@@ -95,6 +95,32 @@ function pickBestImage(images) {
   return first ? first.url : null;
 }
 
+// A Last Chance Qualifier is a SEPARATE competition from the main event it
+// feeds, but its start.gg tournament is usually named after that main event
+// ("Esports World Cup 2026: Street Fighter 6 - LCQ") and runs days before it.
+// Name similarity therefore scores it as an excellent match for the main
+// event's Liquipedia page, and the date window happily accepts it — which is
+// how Esports World Cup 2024, 2025 AND 2026 all ended up with their main SF6
+// records bound to their LCQ's start.gg tournament, serving qualifier brackets
+// as the main event. Main events that aren't on start.gg at all (invite-only
+// after the LCQ, as EWC runs it) have no correct candidate to lose to, so
+// nothing else stops this.
+//
+// Qualifier-ness has to agree on both sides before a candidate is eligible.
+// Refuse rather than guess, the same way derive-placements.js does.
+//
+// Deliberately narrow: ONLY "last chance"/"LCQ", never a bare "qualifier".
+// Measured against the live collection, including "qualifier" rejected 96 of
+// 2867 bound records and 78 of those were correct matches — start.gg event
+// names very commonly carry "qualifier" to mean "this event awards qualifying
+// slots" (e.g. Brussels Challenge's "…-swc-2026-master-2-and-ewc-qualifier-2-
+// slots", Clash of the Olympians' "…-gold-qualifier"), which says nothing
+// about the event being a last-chance bracket. Narrowing to LCQ/last-chance
+// keeps the EWC-class bug caught without unmatching legitimate events.
+function isQualifierName(text) {
+  return /last[\s_-]*chance|(^|[^a-z])lcq([^a-z]|$)/i.test(String(text || ''));
+}
+
 const NAME_MATCH_THRESHOLD = 0.6;
 const MAX_FALLBACK_PAGES = 20; // safety cap even with date scoping — 20 pages * 50/page = 1000 tournaments
 const DATE_WINDOW_DAYS = 30; // +/- window around EventDate when it's known
@@ -159,13 +185,27 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
     console.warn(`[match] "${tournamentDoc.Name}" has no EventDate — fuzzy search is unscoped, capped at ${maxPages} pages.`);
   }
 
+  // Judge the doc's qualifier-ness from its Liquipedia page title first — it's
+  // the authoritative "…/SF6" vs "…/SF6/Last Chance Qualifier" distinction.
+  // Name is the fallback for docs that predate page-title capture.
+  const docIsQualifier = isQualifierName(
+    tournamentDoc.LiquipediaPageTitle || tournamentDoc.Name
+  );
+
   let best = null;
+  let rejectedForQualifierMismatch = 0;
   for (let page = 1; page <= maxPages; page += 1) {
     const data = await gql(TOURNAMENTS_BY_VIDEOGAME_QUERY, { perPage: 50, page, videogameId, afterDate, beforeDate });
     const nodes = (data.tournaments && data.tournaments.nodes) || [];
     if (nodes.length === 0) break;
 
     nodes.forEach((candidate) => {
+      // Never let a qualifier match a main event, or vice versa.
+      if (isQualifierName(candidate.name) !== docIsQualifier) {
+        rejectedForQualifierMismatch += 1;
+        return;
+      }
+
       const similarity = stringSimilarity.compareTwoStrings(
         (tournamentDoc.Name || '').toLowerCase(),
         (candidate.name || '').toLowerCase()
@@ -187,7 +227,16 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
     if (!totalPages || page >= totalPages) break;
   }
 
-  if (!best || best.similarity < NAME_MATCH_THRESHOLD) return null;
+  if (!best || best.similarity < NAME_MATCH_THRESHOLD) {
+    if (rejectedForQualifierMismatch > 0) {
+      console.warn(
+        `[match] no match for "${tournamentDoc.Name}" — rejected ${rejectedForQualifierMismatch} ` +
+        `candidate(s) for qualifier mismatch (doc is ${docIsQualifier ? '' : 'not '}a qualifier). ` +
+        'Leaving it unmatched is correct if the main event was never on start.gg.'
+      );
+    }
+    return null;
+  }
 
   // A start.gg tournament can host events for multiple games (a weekly with
   // both SF6 and GGST brackets, say) — resolve the specific event for our
@@ -294,4 +343,4 @@ async function matchAllDiscovered(gameConfigsByDisplayName) {
   return results;
 }
 
-module.exports = { matchTournament, matchAllDiscovered, extractSlug, pickBestImage };
+module.exports = { matchTournament, matchAllDiscovered, extractSlug, pickBestImage, isQualifierName };
