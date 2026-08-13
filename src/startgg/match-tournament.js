@@ -48,9 +48,14 @@ const EVENTS_BY_TOURNAMENT_QUERY = `
     tournament(slug: $tourneySlug) {
       id
       name
+      images {
+        type
+        url
+      }
       events(filter: { videogameId: $videogameId }) {
         id
         name
+        slug
       }
     }
   }
@@ -126,28 +131,93 @@ const MAX_FALLBACK_PAGES = 20; // safety cap even with date scoping — 20 pages
 const DATE_WINDOW_DAYS = 30; // +/- window around EventDate when it's known
 const NO_DATE_FALLBACK_PAGES = 3; // much tighter cap when we have no date to scope by, to limit damage from an unscoped scan
 
-// Extracts and normalizes "tournament/<t>/event/<e>" from a Liquipedia
-// `startgg=` field. Handles both the full form
-// ("tournament/evo-2026/event/invincible-vs") and the prefix-omitted form
-// Liquipedia editors commonly use instead
+// Extracts and normalizes a start.gg slug from a Liquipedia `startgg=` field.
+// Handles the full form ("tournament/evo-2026/event/invincible-vs"), the
+// prefix-omitted form Liquipedia editors commonly use instead
 // ("texas-showdown-2025/event/guilty-gear-strive" — verified live), and
 // tolerates a full URL being pasted in instead of a bare slug.
+//
+// Also accepts refs that name only the TOURNAMENT, with no /event/ segment —
+// "tournament/<t>/details", "tournament/<t>/", or bare "tournament/<t>".
+// These used to return null, which skipped the authoritative ref path entirely
+// and left fuzzy name matching to guess; measured on the live collection, 29
+// tournaments were mis-bound that way, most of them to an adjacent event in the
+// same series. The event is still recoverable from a tournament-only slug via
+// EVENTS_BY_TOURNAMENT_QUERY, which the fuzzy path already does.
+//
+// Returns either "tournament/<t>/event/<e>" or "tournament/<t>"; callers must
+// handle both (see matchViaStartggRef).
 function extractSlug(rawRef) {
   if (!rawRef) return null;
-  const trimmed = rawRef.trim();
+  const trimmed = String(rawRef).trim();
+  if (!trimmed) return null;
 
+  // Event forms first — they're more specific, and preferred when present.
   const full = /tournament\/[^/?#\s]+\/event\/[^/?#\s]+/.exec(trimmed);
   if (full) return full[0];
 
   const short = /^([^/?#\s]+)\/event\/([^/?#\s]+)/.exec(trimmed);
   if (short) return `tournament/${short[1]}/event/${short[2]}`;
 
+  // Tournament-only. Strip a pasted URL prefix and any query/hash, then take
+  // the tournament segment — everything after it ("/details", "/overview", a
+  // trailing slash) is non-identifying. The literal "tournament/" prefix is
+  // required deliberately: without it an arbitrary string would be accepted as
+  // a slug.
+  const withoutHost = trimmed
+    .replace(/^https?:\/\//i, '')
+    .replace(/^(www\.)?(start|smash)\.gg\//i, '')
+    .split(/[?#]/)[0];
+  const tourneyOnly = /(?:^|\/)tournament\/([^/?#\s]+)/.exec(withoutHost);
+  if (tourneyOnly) return `tournament/${tourneyOnly[1]}`;
+
   return null;
 }
 
-async function matchViaStartggRef(tournamentDoc) {
+async function matchViaStartggRef(tournamentDoc, videogameId) {
   const slug = extractSlug(tournamentDoc.LiquipediaStartggRef);
   if (!slug) return null;
+
+  // A tournament-only ref ("tournament/<t>", from a "/details" or bare link)
+  // can't be looked up as an event — resolve the event for our game the same
+  // way the fuzzy path does once it has picked a tournament.
+  if (!slug.includes('/event/')) {
+    if (!videogameId) {
+      console.warn(`[match] tournament-only ref "${slug}" on "${tournamentDoc.Name}" needs a videogameId to resolve an event — skipping`);
+      return null;
+    }
+
+    const tourneyData = await gql(EVENTS_BY_TOURNAMENT_QUERY, {
+      tourneySlug: slug,
+      videogameId: [videogameId],
+    });
+    const tourney = tourneyData.tournament;
+    if (!tourney) {
+      console.warn(`[match] startgg ref "${slug}" on "${tournamentDoc.Name}" didn't resolve to a real tournament`);
+      return null;
+    }
+
+    const events = tourney.events || [];
+    if (events.length === 0) {
+      console.warn(`[match] "${slug}" has no event for videogame ${videogameId} ("${tournamentDoc.Name}") — leaving unmatched rather than guessing`);
+      return null;
+    }
+    if (events.length > 1) {
+      console.warn(
+        `[match] "${slug}" has ${events.length} events for videogame ${videogameId} — ` +
+        `defaulting to event ${events[0].id} ("${events[0].name}"), verify manually.`
+      );
+    }
+
+    return {
+      method: 'startgg-ref-tournament',
+      startggEventId: Number(events[0].id),
+      startggId: Number(tourney.id),
+      startggSlug: events[0].slug || slug,
+      confidence: 1,
+      imageUrl: pickBestImage(tourney.images),
+    };
+  }
 
   const data = await gql(EVENT_BY_SLUG_QUERY, { slug });
   if (!data.event) {
@@ -276,7 +346,7 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
 
 async function matchTournament(tournamentDoc, videogameId) {
   try {
-    const viaRef = await matchViaStartggRef(tournamentDoc);
+    const viaRef = await matchViaStartggRef(tournamentDoc, videogameId);
     if (viaRef) return viaRef;
   } catch (err) {
     console.error(`[match] startgg-ref lookup failed for "${tournamentDoc.Name}":`, err.message);
