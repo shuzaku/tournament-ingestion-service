@@ -8,6 +8,7 @@
 // nothing automatically rather than guessing wrong.
 const { gql } = require('./client');
 const Games = require('../../models/games');
+const { resolveGameDoc } = require('../matching/resolve-game-doc');
 
 const VIDEOGAME_QUERY = `
   query VideogameQuery($name: String) {
@@ -61,11 +62,24 @@ async function resolveAll(gameConfigs) {
 
     if (matched) {
       gameConfig.startggVideogameId = Number(matched.id);
-      await Games.updateOne(
-        { Title: gameConfig.displayName },
-        { $set: { StartggVideogameId: Number(matched.id) } },
-        { upsert: false }
-      );
+      // Resolve the Games document rather than matching on Title — with
+      // { Title: displayName } this updated NOTHING for the 9 of 12 games whose
+      // stored title isn't byte-identical to config/games.js ("FATAL FURY: City
+      // of the Wolves", "Guilty Gear Strive", "Dragonball FighterZ", ...), so
+      // the id was re-resolved from start.gg on every run and never cached.
+      const gameDoc = await resolveGameDoc(gameConfig.displayName);
+      if (gameDoc) {
+        await Games.updateOne(
+          { _id: gameDoc.id },
+          { $set: { StartggVideogameId: Number(matched.id) } },
+          { upsert: false }
+        );
+      } else {
+        console.warn(
+          `[startgg] resolved "${gameConfig.displayName}" -> ${matched.id}, but no Games document ` +
+          'matches it, so the id could not be cached — it will be re-resolved next run.'
+        );
+      }
       console.log(`[startgg] resolved "${gameConfig.displayName}" -> videogame id ${matched.id} (${matched.displayName})`);
       results.push({ game: gameConfig.key, videogameId: Number(matched.id), status: 'resolved' });
     } else {

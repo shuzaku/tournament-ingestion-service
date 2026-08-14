@@ -27,6 +27,7 @@ const { discoverAll } = require('./liquipedia/discover');
 const { matchAllDiscovered } = require('./startgg/match-tournament');
 const { syncBracket } = require('./startgg/fetch-bracket');
 const { writeReviewLog, resetReviewQueue } = require('./matching/link-players');
+const { resolveGameDoc } = require('./matching/resolve-game-doc');
 
 process.on('uncaughtException', (err) => console.error('Uncaught Exception:', err));
 process.on('unhandledRejection', (reason) => console.error('Unhandled Rejection:', reason));
@@ -42,14 +43,35 @@ process.on('unhandledRejection', (reason) => console.error('Unhandled Rejection:
 // rate-limit budget forever.
 const MAX_SYNC_RETRIES = parseInt(process.env.SYNC_MAX_RETRIES, 10) || 3;
 
+// Resolves each game's cached start.gg videogame id off the Games collection.
+//
+// This used to match on Games.Title === displayName, which silently missed any
+// game whose stored title isn't byte-identical to config/games.js — measured
+// live, 9 of 12: "FATAL FURY: City of the Wolves" vs "Fatal Fury: City of the
+// Wolves", "Guilty Gear Strive" vs "Guilty Gear -STRIVE-", "Dragonball
+// FighterZ", "Marvel Tokon", "UNDERNIGHT IN-BIRTH II [Sys:Celes]", and so on.
+// Those games re-resolved their id from start.gg on every single run, and
+// resolveAll's write-back (which matched the same way) updated nothing — so
+// they could never populate the cache either.
+//
+// resolve-game-doc.js already exists for exactly this problem; its header
+// documents the earlier incident where the same mismatch silently skipped 6 of
+// the 12 games. Use it rather than matching on Title again.
 async function loadCachedVideogameIds(games) {
-  const gameDocs = await Games.find({ Title: { $in: games.map((g) => g.displayName) } }, 'Title StartggVideogameId').lean();
-  const byTitle = new Map(gameDocs.map((g) => [g.Title, g.StartggVideogameId]));
-
-  games.forEach((g) => {
-    const cached = byTitle.get(g.displayName);
-    if (cached != null) g.startggVideogameId = cached;
-  });
+  for (const g of games) {
+    const doc = await resolveGameDoc(g.displayName);
+    if (!doc) {
+      console.warn(`[app] no Games document resolves for "${g.displayName}" — its videogame id can't be cached`);
+      continue;
+    }
+    const full = await Games.findById(doc.id, 'StartggVideogameId').lean();
+    if (full && full.StartggVideogameId != null) {
+      g.startggVideogameId = full.StartggVideogameId;
+    }
+    if (doc.method !== 'exact') {
+      console.log(`[app] "${g.displayName}" resolved to Games title "${doc.title}" via ${doc.method} match`);
+    }
+  }
 }
 
 async function run(games) {
