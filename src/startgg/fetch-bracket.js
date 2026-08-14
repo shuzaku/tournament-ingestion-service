@@ -198,6 +198,7 @@ async function syncSets(tournamentDoc, idByStartggEntrantId) {
   let page = 1;
   let total = Infinity;
   let seen = 0;
+  let skippedUnidentified = 0;
   const MAX_PAGES = 200; // 200 * 75 = 15,000 sets — generous ceiling, prevents runaway loops
 
   while (page <= MAX_PAGES) {
@@ -210,6 +211,18 @@ async function syncSets(tournamentDoc, idByStartggEntrantId) {
     if (nodes.length === 0) break;
 
     for (const node of nodes) {
+      // start.gg gives unplayed placeholder sets a non-numeric id
+      // ("preview_1234567"), which Number() turns into NaN and Mongoose then
+      // refuses to cast — killing the whole tournament's sync rather than the
+      // one set. That's how "CPT 2026 World Warrior: Oceania Regional Final"
+      // burned two of its three retries. A set we can't identify can't be
+      // upserted idempotently anyway, so skip it and keep going.
+      const startggSetId = Number(node.id);
+      if (!Number.isFinite(startggSetId)) {
+        skippedUnidentified += 1;
+        continue;
+      }
+
       const slot1 = node.slots && node.slots[0];
       const slot2 = node.slots && node.slots[1];
       const entrant1Id = slot1 && slot1.entrant ? idByStartggEntrantId.get(Number(slot1.entrant.id)) : null;
@@ -221,11 +234,11 @@ async function syncSets(tournamentDoc, idByStartggEntrantId) {
       const [score1, score2] = parseDisplayScore(node.displayScore);
 
       await TournamentSet.findOneAndUpdate(
-        { TournamentId: tournamentDoc._id, StartggSetId: Number(node.id) },
+        { TournamentId: tournamentDoc._id, StartggSetId: startggSetId },
         {
           $set: {
             TournamentId: tournamentDoc._id,
-            StartggSetId: Number(node.id),
+            StartggSetId: startggSetId,
             RoundText: node.fullRoundText || null,
             Entrant1Id: entrant1Id || null,
             Entrant2Id: entrant2Id || null,
@@ -244,7 +257,14 @@ async function syncSets(tournamentDoc, idByStartggEntrantId) {
     page += 1;
   }
 
-  return { count: seen };
+  if (skippedUnidentified > 0) {
+    console.warn(
+      `[sync] "${tournamentDoc.Name}": skipped ${skippedUnidentified} set(s) with a non-numeric start.gg id ` +
+      '(unplayed placeholder sets) — the rest of the bracket synced normally.'
+    );
+  }
+
+  return { count: seen - skippedUnidentified, skippedUnidentified };
 }
 
 // displayScore is typically something like "2 - 0" or "W 2-0" — best-effort
