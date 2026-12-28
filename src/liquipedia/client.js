@@ -33,9 +33,26 @@ function cacheKey(params) {
   return JSON.stringify(Object.keys(params).sort().map((k) => [k, params[k]]));
 }
 
+function retryBackoffMs(err, attempt) {
+  const status = err.response && err.response.status;
+  if (status === 429) {
+    const retryAfter = err.response.headers && err.response.headers['retry-after'];
+    const parsed = retryAfter != null ? Number(retryAfter) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.ceil(parsed * 1000);
+    }
+    // Liquipedia often needs a real cooldown after 429, not just the 2s steady rate.
+    return Math.min(120000, 15000 * attempt);
+  }
+  if (status >= 500 && status < 600) {
+    return 2000 * attempt;
+  }
+  return 2000 * attempt;
+}
+
 // Runs a single `action=query` request through the rate limiter, with
-// in-process caching and one retry on transient failure.
-async function apiQuery(params, { retries = 1 } = {}) {
+// in-process caching and retries with backoff on 429/5xx.
+async function apiQuery(params, { retries = 5 } = {}) {
   const key = cacheKey(params);
   if (cache.has(key)) return cache.get(key);
 
@@ -58,9 +75,16 @@ async function apiQuery(params, { retries = 1 } = {}) {
         }
         return response.data;
       } catch (err) {
+        const status = err.response && err.response.status;
         attempt += 1;
-        if (attempt > retries) throw err;
-        console.warn(`[liquipedia] request failed (attempt ${attempt}), retrying:`, err.message);
+        const retryable = status === 429 || (status >= 500 && status < 600);
+        if (!retryable || attempt > retries) throw err;
+        const backoffMs = retryBackoffMs(err, attempt);
+        console.warn(
+          `[liquipedia] request failed (status ${status || 'n/a'}, attempt ${attempt}), ` +
+          `retrying in ${backoffMs}ms: ${err.message}`
+        );
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
   });

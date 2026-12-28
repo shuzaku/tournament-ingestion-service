@@ -76,6 +76,13 @@ start.gg's 80 req/min cap adds similar time to Phase 2/3. Running one game at
 a time keeps each individual run short even though the full 12-game backfill
 is slow.
 
+### Weekly run
+
+`.github/workflows/weekly-update.yml` runs the full import every Monday, then
+`ranking-service`'s season rankings update if the import succeeds. The
+repository secrets it needs are listed at the top of that file. It skips
+itself until they are all set.
+
 ### Phase 3 automatically retries failed syncs
 
 If `syncBracket()` throws partway through (rate limit, timeout, a flaky

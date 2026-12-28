@@ -1,0 +1,104 @@
+# Weekly: import new tournament results for all 12 games, then recalculate the
+# current season's rankings. Rankings only run if the import succeeds.
+#
+# 07:17 UTC on Monday = 1:17 AM Central in winter (2:17 AM in daylight saving).
+# GitHub often starts scheduled jobs late, sometimes by hours.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   DB_USERNAME, DB_PASSWORD, STARTGG_API_TOKEN, LIQUIPEDIA_USER_AGENT,
+#   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+# MongoDB Atlas network access must allow GitHub's runners to connect.
+
+name: Weekly tournaments and rankings
+
+on:
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-update
+  cancel-in-progress: false
+
+jobs:
+  tournaments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    env:
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      STARTGG_API_TOKEN: ${{ secrets.STARTGG_API_TOKEN }}
+      LIQUIPEDIA_USER_AGENT: ${{ secrets.LIQUIPEDIA_USER_AGENT }}
+      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+    steps:
+      - name: Skip until the secrets are added
+        id: check
+        run: |
+          ready=true
+          for name in DB_USERNAME DB_PASSWORD STARTGG_API_TOKEN LIQUIPEDIA_USER_AGENT CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET; do
+            if [ -z "${!name}" ]; then echo "::warning::$name is not set, skipping this run."; ready=false; fi
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        if: steps.check.outputs.ready == 'true'
+        run: npm ci --omit=dev
+
+      - name: Import tournaments
+        if: steps.check.outputs.ready == 'true'
+        run: npm start
+
+  rankings:
+    needs: tournaments
+    if: needs.tournaments.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      # The live rankings use these weights, not the tool's defaults.
+      RATING_TIER_1_WEIGHT: "5"
+      RATING_TIER_2_WEIGHT: "3"
+      RATING_TIER_3_WEIGHT: "1"
+      RATING_DEFAULT_TIER_WEIGHT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shuzaku/ranking-service
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --omit=dev
+
+      - name: Update rankings
+        run: npm run update-rankings -- --apply
+
+      # Season rankings are public on the site, so the backup holds nothing private.
+      - name: Keep the backup for 30 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: season-rankings-backup
+          path: backups/
+          retention-days: 30
+          if-no-files-found: ignore
