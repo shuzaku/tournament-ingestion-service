@@ -4,7 +4,7 @@
 # 07:17 UTC on Monday = 1:17 AM Central in winter (2:17 AM in daylight saving).
 # GitHub often starts scheduled jobs late, sometimes by hours.
 #
-# Repository secrets (Settings > Secrets and variables > Actions):
+# Secrets, in the "schedule" environment (Settings > Environments > schedule):
 #   DB_USERNAME, DB_PASSWORD, STARTGG_API_TOKEN, LIQUIPEDIA_USER_AGENT,
 #   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
 # MongoDB Atlas network access must allow GitHub's runners to connect.
@@ -26,6 +26,7 @@ concurrency:
 jobs:
   tournaments:
     runs-on: ubuntu-latest
+    environment: schedule
     timeout-minutes: 350
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -68,6 +69,7 @@ jobs:
     needs: tournaments
     if: needs.tournaments.outputs.ready == 'true'
     runs-on: ubuntu-latest
+    environment: schedule
     timeout-minutes: 30
     env:
       DB_USERNAME: ${{ secrets.DB_USERNAME }}

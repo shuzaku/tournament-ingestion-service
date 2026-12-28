@@ -80,7 +80,7 @@ is slow.
 
 `.github/workflows/weekly-update.yml` runs the full import every Monday, then
 `ranking-service`'s season rankings update if the import succeeds. The
-repository secrets it needs are listed at the top of that file. It skips
+`schedule` environment secrets it needs are listed at the top of that file. It skips
 itself until they are all set.
 
 ### Phase 3 automatically retries failed syncs
