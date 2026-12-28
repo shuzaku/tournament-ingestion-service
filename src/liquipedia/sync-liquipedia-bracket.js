@@ -48,7 +48,7 @@ async function upsertEntrants(tournamentDoc, entrants) {
           MatchMethod: link.method,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     idByKey.set(e.key, doc._id);
@@ -79,8 +79,8 @@ async function upsertSets(tournamentDoc, sets, idByKey) {
           RoundText: s.RoundText || null,
           Entrant1Id: entrant1Id || null,
           Entrant2Id: entrant2Id || null,
-          Entrant1Score: s.Entrant1Score,
-          Entrant2Score: s.Entrant2Score,
+          Entrant1Score: s.Entrant1Score ?? null,
+          Entrant2Score: s.Entrant2Score ?? null,
           WinnerEntrantId: winnerId || null,
           CompletedAt: parseWikiDate(s.CompletedAt),
         },
@@ -122,9 +122,9 @@ async function upsertStandings(tournamentDoc, standings, idByKey) {
           EntrantId: entrantId,
           PlayerId: entrantDoc ? entrantDoc.PlayerId : null,
           Placement: s.Placement,
-          PrizeAmount: s.PrizeAmount == null ? undefined : s.PrizeAmount,
+          PrizeAmount: s.PrizeAmount == null ? null : s.PrizeAmount,
           Source: s.Source === 'derived' ? 'derived' : 'prize-pool',
-          PlacementConfidence: s.Confidence || undefined,
+          PlacementConfidence: s.Confidence || null,
         },
       },
       { upsert: true, setDefaultsOnInsert: true }

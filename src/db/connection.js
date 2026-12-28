@@ -4,6 +4,8 @@
 // live collections rather than a separate database.
 const mongoose = require('mongoose');
 
+mongoose.set('autoCreate', false); // don't create missing collections on connect
+
 let connected = false;
 
 function connect() {
@@ -16,7 +18,7 @@ function connect() {
     return Promise.reject(new Error('DB_USERNAME and DB_PASSWORD environment variables are required'));
   }
 
-  const connectionString = `mongodb+srv://${dbUsername}:${dbPassword}@cluster0.vdh52.mongodb.net/Fighters-Edge?retryWrites=true&w=majority`;
+  const connectionString = `mongodb+srv://${encodeURIComponent(dbUsername)}:${encodeURIComponent(dbPassword)}@cluster0.vdh52.mongodb.net/Fighters-Edge?retryWrites=true&w=majority`;
 
   return mongoose.connect(connectionString, {
     serverSelectionTimeoutMS: 10000,

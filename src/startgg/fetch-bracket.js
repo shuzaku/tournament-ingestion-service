@@ -145,7 +145,7 @@ async function syncEntrants(tournamentDoc) {
           MatchMethod: linkResult.method,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     idByStartggEntrantId.set(Number(node.id), doc._id);
