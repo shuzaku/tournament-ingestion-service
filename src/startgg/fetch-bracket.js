@@ -72,11 +72,17 @@ const STANDINGS_QUERY = `
   }
 `;
 
+const PHASE_GROUPS_QUERY = `
+  query EventPhaseGroups($eventId: ID!) {
+    event(id: $eventId) { id phaseGroups { id } }
+  }
+`;
+
 const SETS_QUERY = `
-  query EventSets($eventId: ID!, $page: Int!, $perPage: Int!) {
+  query EventSets($eventId: ID!, $page: Int!, $perPage: Int!, $filters: SetFilters) {
     event(id: $eventId) {
       id
-      sets(page: $page, perPage: $perPage, sortType: STANDARD) {
+      sets(page: $page, perPage: $perPage, sortType: STANDARD, filters: $filters) {
         pageInfo { total }
         nodes {
           id
@@ -201,7 +207,36 @@ async function syncStandings(tournamentDoc, idByStartggEntrantId) {
 // The sets query only exposes pageInfo.total (verified in docs), not
 // totalPages, so this uses a dedicated bounded loop rather than the generic
 // fetchAllPages helper used for entrants/standings (which relies on totalPages).
+//
+// start.gg refuses to list past the 10,000th entry, and the biggest events (EVO)
+// have more sets than that (13,318 in round 1 alone at EVO Japan 2026). Those are
+// read a batch of pools at a time instead.
+const MAX_LISTED = 10000;
+const POOLS_PER_BATCH = 40;
+
 async function syncSets(tournamentDoc, idByStartggEntrantId) {
+  const eventId = tournamentDoc.StartggEventId;
+  const first = await gql(SETS_QUERY, { eventId, page: 1, perPage: 1 });
+  const total = (first.event && first.event.sets && first.event.sets.pageInfo && first.event.sets.pageInfo.total) || 0;
+  if (total <= MAX_LISTED - PER_PAGE) return syncSetPages(tournamentDoc, idByStartggEntrantId);
+
+  const data = await gql(PHASE_GROUPS_QUERY, { eventId });
+  const pools = ((data.event && data.event.phaseGroups) || []).map((g) => g.id);
+  console.log(`[sync] "${tournamentDoc.Name}": ${total} sets, reading its ${pools.length} pools in batches`);
+  const sum = { count: 0, skippedUnidentified: 0 };
+  for (let i = 0; i < pools.length; i += POOLS_PER_BATCH) {
+    const phaseGroupIds = pools.slice(i, i + POOLS_PER_BATCH);
+    const part = await syncSetPages(tournamentDoc, idByStartggEntrantId, { phaseGroupIds });
+    sum.count += part.count;
+    sum.skippedUnidentified += part.skippedUnidentified;
+  }
+  if (sum.count + sum.skippedUnidentified < total) {
+    throw new Error(`only got ${sum.count + sum.skippedUnidentified} of ${total} sets`);
+  }
+  return sum;
+}
+
+async function syncSetPages(tournamentDoc, idByStartggEntrantId, filters = null) {
   let page = 1;
   let total = Infinity;
   let seen = 0;
@@ -209,7 +244,7 @@ async function syncSets(tournamentDoc, idByStartggEntrantId) {
   const MAX_PAGES = 200; // 200 * 75 = 15,000 sets — generous ceiling, prevents runaway loops
 
   while (page <= MAX_PAGES) {
-    const data = await gql(SETS_QUERY, { eventId: tournamentDoc.StartggEventId, page, perPage: PER_PAGE });
+    const data = await gql(SETS_QUERY, { eventId: tournamentDoc.StartggEventId, page, perPage: PER_PAGE, filters });
     const setsBlock = data.event && data.event.sets;
     const nodes = (setsBlock && setsBlock.nodes) || [];
     if (setsBlock && setsBlock.pageInfo && typeof setsBlock.pageInfo.total === 'number') {

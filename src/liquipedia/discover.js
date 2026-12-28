@@ -5,7 +5,7 @@
 // and upsert into the Tournaments collection with SyncStatus: 'discovered'
 // (or leave alone if it's already further along, e.g. 'matched'/'synced' from
 // a previous run — discovery should never regress sync progress).
-const { getAllCategoryMembers, getPageWikitext } = require('./client');
+const { getAllCategoryMembers, eachPageWikitext } = require('./client');
 const { normalizeTournamentPage } = require('./normalize');
 const Tournaments = require('../../models/tournaments');
 const { resolveGameDoc } = require('../matching/resolve-game-doc');
@@ -66,9 +66,9 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
   let upserted = 0;
   const errors = [];
 
-  for (const pageTitle of candidates) {
+  for await (const [pageTitle, wikitext, readError] of eachPageWikitext(candidates)) {
     try {
-      const wikitext = await getPageWikitext(pageTitle);
+      if (readError) throw readError;
       if (!wikitext) {
         errors.push(`${pageTitle}: no wikitext returned`);
         continue;

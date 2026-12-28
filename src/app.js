@@ -44,6 +44,11 @@ process.on('unhandledRejection', (reason) => console.error('Unhandled Rejection:
 // rate-limit budget forever.
 const MAX_SYNC_RETRIES = parseInt(process.env.SYNC_MAX_RETRIES, 10) || 3;
 
+// GitHub stops the weekly job after 350 minutes, and the rankings update only
+// runs if this finishes by itself. So stop starting new tournaments well before
+// that; the ones left over keep their status and are picked up next run.
+const TIME_LIMIT_MIN = parseInt(process.env.TIME_LIMIT_MIN, 10) || 300;
+
 // Resolves each game's cached start.gg videogame id off the Games collection.
 //
 // This used to match on Games.Title === displayName, which silently missed any
@@ -113,7 +118,9 @@ async function run(games) {
     SourceGame: { $in: games.map((g) => g.displayName) },
     $or: [
       { SyncStatus: 'matched' },
-      { SyncStatus: 'error', SyncErrorCount: { $lt: MAX_SYNC_RETRIES } },
+      // $not/$gte, not $lt: tournaments that failed before the counter existed
+      // have no SyncErrorCount, and $lt never matches a missing field.
+      { SyncStatus: 'error', SyncErrorCount: { $not: { $gte: MAX_SYNC_RETRIES } } },
       syncedTooEarlyFilter(), // pulled before the event was over, so its results are missing
     ],
   });
@@ -121,7 +128,13 @@ async function run(games) {
   let waiting = 0;
   let failed = 0;
   let gaveUp = 0;
-  for (const doc of toSync) {
+  let leftOver = 0;
+  for (const [i, doc] of toSync.entries()) {
+    if (Date.now() - startedAt > TIME_LIMIT_MIN * 60000) {
+      leftOver = toSync.length - i;
+      console.warn(`[app] stopping after ${TIME_LIMIT_MIN} min — ${leftOver} tournament(s) left for the next run`);
+      break;
+    }
     const isRetry = doc.SyncStatus === 'error';
     try {
       const result = await syncBracket(doc);
@@ -163,6 +176,7 @@ async function run(games) {
   const elapsedMin = ((Date.now() - startedAt) / 60000).toFixed(1);
   console.log(
     `[app] done in ${elapsedMin} min — synced ${synced}, not finished yet ${waiting}, failed ${failed}` +
+    (leftOver > 0 ? `, left for next run ${leftOver}` : '') +
     (gaveUp > 0 ? ` (${gaveUp} gave up after ${MAX_SYNC_RETRIES} attempts — needs a manual look)` : '')
   );
 

@@ -51,7 +51,8 @@ function retryBackoffMs(err, attempt) {
 }
 
 // Runs a single `action=query` request through the rate limiter, with
-// in-process caching and retries with backoff on 429/5xx.
+// in-process caching and retries with backoff on 429/5xx, timeouts and dropped
+// connections.
 async function apiQuery(params, { retries = 5 } = {}) {
   const key = cacheKey(params);
   if (cache.has(key)) return cache.get(key);
@@ -68,7 +69,7 @@ async function apiQuery(params, { retries = 5 } = {}) {
             'Accept-Encoding': 'gzip',
           },
           decompress: true,
-          timeout: 15000,
+          timeout: 30000,
         });
         if (response.data && response.data.error) {
           throw new Error(`Liquipedia API error: ${response.data.error.info || response.data.error.code}`);
@@ -77,7 +78,7 @@ async function apiQuery(params, { retries = 5 } = {}) {
       } catch (err) {
         const status = err.response && err.response.status;
         attempt += 1;
-        const retryable = status === 429 || (status >= 500 && status < 600);
+        const retryable = status === 429 || (status >= 500 && status < 600) || Boolean(err.isAxiosError && !err.response);
         if (!retryable || attempt > retries) throw err;
         const backoffMs = retryBackoffMs(err, attempt);
         console.warn(
@@ -167,4 +168,66 @@ async function getPageWikitext(pageTitle) {
   return slots && slots.main && slots.main['*'] || null;
 }
 
-module.exports = { getAllCategoryMembers, getPageWikitext, getSubpageTitles };
+// Fetches the wikitext of many pages, `PAGES_PER_REQUEST` at a time (the API
+// allows 50; fewer keeps the URL and the response a safe size). Reading pages
+// one by one at 1 request per 2 seconds took the weekly import 2.5 hours.
+//
+// Yields [title, wikitext or null] in the order given, one batch at a time, so
+// the caller can save as it goes. If a batch fails, its pages are read one by
+// one instead; a page that still fails yields [title, null, error].
+const PAGES_PER_REQUEST = 25;
+
+async function getWikitextBatch(titles) {
+  const params = {
+    action: 'query',
+    prop: 'revisions',
+    rvprop: 'content',
+    rvslots: 'main',
+    titles: titles.join('|'),
+  };
+  const found = new Map();
+  let more = {};
+  // When the response would be too large, the API leaves out some pages'
+  // content and says how to ask for the rest.
+  for (let part = 0; more && part <= titles.length; part += 1) {
+    const data = await apiQuery({ ...params, ...more });
+    const query = data.query || {};
+    Object.values(query.pages || {}).forEach((page) => {
+      const slots = page.revisions && page.revisions[0] && page.revisions[0].slots;
+      const text = slots && slots.main && slots.main['*'];
+      if (text) found.set(page.title, text);
+    });
+    (query.normalized || []).forEach((n) => {
+      if (found.has(n.to)) found.set(n.from, found.get(n.to));
+    });
+    more = data.continue;
+  }
+  return found;
+}
+
+async function* eachPageWikitext(titles) {
+  for (let i = 0; i < titles.length; i += PAGES_PER_REQUEST) {
+    const batch = titles.slice(i, i + PAGES_PER_REQUEST);
+    let found = null;
+    try {
+      found = await getWikitextBatch(batch);
+    } catch (err) {
+      console.warn(`[liquipedia] could not read ${batch.length} pages together, reading them one by one: ${err.message}`);
+    }
+    for (const title of batch) {
+      if (found) {
+        yield [title, found.get(title) || null];
+        continue;
+      }
+      let result;
+      try {
+        result = [title, await getPageWikitext(title)];
+      } catch (err) {
+        result = [title, null, err];
+      }
+      yield result;
+    }
+  }
+}
+
+module.exports = { getAllCategoryMembers, getPageWikitext, eachPageWikitext, getSubpageTitles };

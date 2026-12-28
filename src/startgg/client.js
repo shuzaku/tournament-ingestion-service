@@ -18,10 +18,10 @@ function authToken() {
   return token;
 }
 
-// Runs a single GraphQL query/mutation through the rate limiter, with a
-// couple of retries on 429/5xx (start.gg does occasionally rate-limit-reject
-// even under the documented ceiling during bursts).
-async function gql(query, variables = {}, { retries = 2 } = {}) {
+// Runs a single GraphQL query/mutation through the rate limiter. Retries on
+// 429/5xx, timeouts and dropped connections. The limit is counted per minute,
+// so after a 429 wait long enough for it to clear.
+async function gql(query, variables = {}, { retries = 4 } = {}) {
   return limiter.schedule(async () => {
     let attempt = 0;
     // eslint-disable-next-line no-constant-condition
@@ -45,10 +45,10 @@ async function gql(query, variables = {}, { retries = 2 } = {}) {
       } catch (err) {
         const status = err.response && err.response.status;
         attempt += 1;
-        const retryable = status === 429 || (status >= 500 && status < 600);
+        const retryable = status === 429 || (status >= 500 && status < 600) || Boolean(err.isAxiosError && !err.response);
         if (!retryable || attempt > retries) throw err;
-        const backoffMs = 1000 * attempt;
-        console.warn(`[startgg] request failed (status ${status}, attempt ${attempt}), retrying in ${backoffMs}ms`);
+        const backoffMs = (status === 429 ? 15000 : 2000) * attempt;
+        console.warn(`[startgg] request failed (status ${status || 'none'}, attempt ${attempt}), retrying in ${backoffMs}ms`);
         await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
