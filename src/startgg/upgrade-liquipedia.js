@@ -89,6 +89,13 @@ function compareEvents({ liquipediaNames, liquipediaChampions, liquipediaSetCoun
   return { ok: !reason, reason, shared, overlap };
 }
 
+/** Matches between two people. Liquipedia also lists byes, which start.gg doesn't count. */
+function countRealSets(sets, entrants) {
+  const byes = new Set(entrants.filter((e) => nameKey(e.RawName) === 'bye').map((e) => String(e._id)));
+  const isPerson = (id) => Boolean(id) && !byes.has(String(id));
+  return sets.filter((s) => isPerson(s.Entrant1Id) && isPerson(s.Entrant2Id)).length;
+}
+
 async function loadLiquipediaRows(tournamentId) {
   const entrants = await TournamentEntrant.find({ TournamentId: tournamentId, Source: 'liquipedia' }).lean();
   const [sets, standings] = await Promise.all([
@@ -98,8 +105,12 @@ async function loadLiquipediaRows(tournamentId) {
   return { entrants, sets, standings };
 }
 
-/** Finds the start.gg event to use. Reads only. */
-async function planUpgrade(tournamentDoc, videogameId) {
+/**
+ * Finds the start.gg event to use. Reads only. `confirmedEventId` is an event a
+ * person has checked is the right one: its names and match count aren't compared,
+ * but it must still be on the linked tournament, finished and unused.
+ */
+async function planUpgrade(tournamentDoc, videogameId, { confirmedEventId = null } = {}) {
   const refuse = (reason) => ({ ok: false, reason });
   const ref = parseRef(tournamentDoc.LiquipediaStartggRef);
   if (!ref) return refuse('no usable start.gg link');
@@ -110,7 +121,10 @@ async function planUpgrade(tournamentDoc, videogameId) {
   if (!data.tournament) return refuse('link does not open a start.gg tournament');
 
   const events = data.tournament.events || [];
-  const exact = ref.eventSlug && events.find((e) => e.slug.endsWith(`/event/${ref.eventSlug}`));
+  const exact = confirmedEventId
+    ? events.find((e) => Number(e.id) === confirmedEventId)
+    : ref.eventSlug && events.find((e) => e.slug.endsWith(`/event/${ref.eventSlug}`));
+  if (confirmedEventId && !exact) return refuse(`event ${confirmedEventId} is not on the linked tournament`);
   const isSolo = (e) => ((e.teamRosterSize && e.teamRosterSize.maxPlayers) || 1) === 1;
   // Team entries hold several people, and syncBracket only stores the first.
   if (exact && !isSolo(exact)) return refuse('team event');
@@ -138,13 +152,14 @@ async function planUpgrade(tournamentDoc, videogameId) {
     const check = compareEvents({
       liquipediaNames: rows.entrants.map((e) => e.RawName),
       liquipediaChampions: rows.standings.filter((s) => s.Placement === 1).map((s) => nameById.get(String(s.EntrantId))),
-      liquipediaSetCount: rows.sets.length,
+      liquipediaSetCount: countRealSets(rows.sets, rows.entrants),
       finishers,
       setCount: event.sets.pageInfo.total,
     });
-    if (check.ok) {
+    if (check.ok || confirmedEventId) {
       return {
         ok: true,
+        confirmed: Boolean(confirmedEventId),
         startggId: Number(data.tournament.id),
         eventId: Number(event.id),
         eventName: event.name,
@@ -173,6 +188,23 @@ function findSamePerson(old, fresh) {
   return close.length === 1 ? close[0] : null;
 }
 
+/**
+ * The unlinked start.gg row whose start.gg account is linked to this player, and
+ * to nobody else, in at least two other tournaments ("ひなお/Hinao" for "Hinao").
+ */
+async function findByAccount(playerId, fresh) {
+  const free = fresh.filter((e) => !e.PlayerId && e.StartggPlayerId != null);
+  if (free.length === 0) return null;
+  const known = await TournamentEntrant.find(
+    { StartggPlayerId: { $in: free.map((e) => e.StartggPlayerId) }, PlayerId: { $ne: null } }, 'StartggPlayerId PlayerId'
+  ).lean();
+  const hits = free.filter((e) => {
+    const links = known.filter((k) => k.StartggPlayerId === e.StartggPlayerId);
+    return links.length >= 2 && links.every((k) => String(k.PlayerId) === String(playerId));
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
 async function removeStartggRows(tournamentId) {
   const ids = await TournamentEntrant.distinct('_id', { TournamentId: tournamentId, StartggEntrantId: { $ne: null } });
   await TournamentStanding.deleteMany({ TournamentId: tournamentId, EntrantId: { $in: ids } });
@@ -188,7 +220,10 @@ async function carryOver(tournamentId, rows) {
   let prizes = 0;
   const unplaced = []; // known players with no matching start.gg entry
   for (const old of rows.entrants) {
-    const now = findSamePerson(old, fresh);
+    let now = findSamePerson(old, fresh);
+    if (!now && old.PlayerId && !fresh.some((e) => String(e.PlayerId) === String(old.PlayerId))) {
+      now = await findByAccount(old.PlayerId, fresh);
+    }
     if (!now) {
       if (old.PlayerId && !fresh.some((e) => String(e.PlayerId) === String(old.PlayerId))) unplaced.push(old.RawName);
       continue;
@@ -231,7 +266,7 @@ async function applyUpgrade(tournamentDoc, plan, { sync = syncBracket } = {}) {
     tournamentDoc.StartggSlug = plan.slug;
     result = await sync(tournamentDoc);
     if (!result.final) throw new Error('start.gg event is not finished');
-    if (!result.entrantCount || !result.standingCount || result.setCount < plan.rows.sets.length) {
+    if (!result.entrantCount || !result.standingCount || (!plan.confirmed && result.setCount < countRealSets(plan.rows.sets, plan.rows.entrants)) || result.setCount < plan.expectedSets) {
       throw new Error(`import looks incomplete (${JSON.stringify(result)})`);
     }
     carried = await carryOver(tournamentDoc._id, plan.rows);
@@ -255,4 +290,4 @@ async function finishUpgrade(tournamentDoc) {
   await removeLiquipediaRows(tournamentDoc._id, rows);
 }
 
-module.exports = { parseRef, nameKey, compareEvents, findSamePerson, planUpgrade, applyUpgrade, finishUpgrade, loadLiquipediaRows };
+module.exports = { parseRef, nameKey, compareEvents, countRealSets, findSamePerson, findByAccount, planUpgrade, applyUpgrade, finishUpgrade, loadLiquipediaRows };

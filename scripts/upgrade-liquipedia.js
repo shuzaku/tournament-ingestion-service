@@ -6,6 +6,8 @@
 //   node scripts/upgrade-liquipedia.js --game "Street Fighter 6" --limit 5
 //   node scripts/upgrade-liquipedia.js --tournament <id> --commit
 //   node scripts/upgrade-liquipedia.js --commit            # everything
+//   node scripts/upgrade-liquipedia.js --tournament <id> --event <start.gg event id> --commit
+//                                      # you checked it's the same event; skip the comparison
 //
 // --commit first saves each tournament's current rows to
 // logs/upgrade-liquipedia-backup-<time>.json (one tournament per line). Don't run it alongside the weekly
@@ -36,14 +38,16 @@ const VIDEOGAME_IDS = {
 };
 
 function parseArgs(argv) {
-  const a = { game: null, tournament: null, limit: 0, commit: false };
+  const a = { game: null, tournament: null, event: null, limit: 0, commit: false };
   for (let i = 2; i < argv.length; i += 1) {
     if (argv[i] === '--game') a.game = argv[++i];
     else if (argv[i] === '--tournament') a.tournament = argv[++i];
+    else if (argv[i] === '--event') a.event = Number(argv[++i]);
     else if (argv[i] === '--limit') a.limit = Number(argv[++i]);
     else if (argv[i] === '--commit') a.commit = true;
     else throw new Error(`unknown option ${argv[i]}`);
   }
+  if (a.event !== null && (!a.tournament || !a.event)) throw new Error('--event needs a number and --tournament');
   return a;
 }
 
@@ -72,7 +76,7 @@ async function main() {
   const totals = { replaced: 0, kept: 0, failed: 0 };
   for (const t of targets) {
     try {
-      const plan = await planUpgrade(t, VIDEOGAME_IDS[t.SourceGame]);
+      const plan = await planUpgrade(t, VIDEOGAME_IDS[t.SourceGame], { confirmedEventId: args.event });
       if (!plan.ok) {
         totals.kept += 1;
         console.log(`KEEP     ${t.LiquipediaPageTitle || t.Name}: ${plan.reason}`);

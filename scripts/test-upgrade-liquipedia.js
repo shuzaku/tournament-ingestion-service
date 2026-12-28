@@ -1,6 +1,6 @@
 // Offline checks for matching a Liquipedia tournament to its start.gg event.
 //   node scripts/test-upgrade-liquipedia.js
-const { parseRef, nameKey, compareEvents, findSamePerson } = require('../src/startgg/upgrade-liquipedia');
+const { parseRef, nameKey, compareEvents, countRealSets, findSamePerson } = require('../src/startgg/upgrade-liquipedia');
 
 let failures = 0;
 function check(cond, msg) {
@@ -32,6 +32,9 @@ const fresh = [{ RawName: 'GTW-XiaoCai', FinalPlacement: 17 }, { RawName: 'Tiger
 check(findSamePerson({ RawName: 'XiaoCai', FinalPlacement: 17 }, fresh) === fresh[0], 'team prefix without separator is found by placement');
 check(findSamePerson({ RawName: 'XiaoCai', FinalPlacement: 25 }, fresh) === null, 'other placement is not the same person');
 check(findSamePerson({ RawName: 'Tiger', FinalPlacement: 3 }, fresh) === null, 'two people with one tag: no guess');
+
+const people = [{ _id: 1, RawName: 'Punk' }, { _id: 2, RawName: 'Tokido' }, { _id: 3, RawName: 'BYE' }];
+check(countRealSets([{ Entrant1Id: 1, Entrant2Id: 2 }, { Entrant1Id: 1, Entrant2Id: 3 }, { Entrant1Id: 2, Entrant2Id: null }], people) === 1, 'byes are not counted as matches');
 
 if (failures) { console.error(`${failures} check(s) failed.`); process.exit(1); }
 console.log('All upgrade checks passed.');
