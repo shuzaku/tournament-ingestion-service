@@ -26,6 +26,7 @@ const { resolveAll } = require('./startgg/resolve-videogame-ids');
 const { discoverAll } = require('./liquipedia/discover');
 const { matchAllDiscovered } = require('./startgg/match-tournament');
 const { syncBracket } = require('./startgg/fetch-bracket');
+const { syncedTooEarlyFilter } = require('./startgg/completion');
 const { writeReviewLog, resetReviewQueue } = require('./matching/link-players');
 const { resolveGameDoc } = require('./matching/resolve-game-doc');
 
@@ -113,9 +114,11 @@ async function run(games) {
     $or: [
       { SyncStatus: 'matched' },
       { SyncStatus: 'error', SyncErrorCount: { $lt: MAX_SYNC_RETRIES } },
+      syncedTooEarlyFilter(), // pulled before the event was over, so its results are missing
     ],
   });
   let synced = 0;
+  let waiting = 0;
   let failed = 0;
   let gaveUp = 0;
   for (const doc of toSync) {
@@ -127,9 +130,12 @@ async function run(games) {
       await doc.save();
       console.log(
         `[app] synced "${doc.Name}"${isRetry ? ' (retry)' : ''}: ${result.entrantCount} entrants, ` +
-        `${result.standingCount} standings, ${result.setCount} sets`
+        `${result.standingCount} standings, ${result.setCount} sets` +
+        `${result.removedEntrants ? `, removed ${result.removedEntrants} withdrawn` : ''}` +
+        `${result.final ? '' : ' — not finished yet, will sync again next run'}`
       );
-      synced += 1;
+      if (result.final) synced += 1;
+      else waiting += 1;
     } catch (err) {
       doc.SyncStatus = 'error';
       doc.SyncError = err.message;
@@ -156,7 +162,7 @@ async function run(games) {
 
   const elapsedMin = ((Date.now() - startedAt) / 60000).toFixed(1);
   console.log(
-    `[app] done in ${elapsedMin} min — synced ${synced}, failed ${failed}` +
+    `[app] done in ${elapsedMin} min — synced ${synced}, not finished yet ${waiting}, failed ${failed}` +
     (gaveUp > 0 ? ` (${gaveUp} gave up after ${MAX_SYNC_RETRIES} attempts — needs a manual look)` : '')
   );
 

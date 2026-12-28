@@ -19,6 +19,7 @@ const TournamentEntrant = require('../../models/tournament-entrants');
 const TournamentSet = require('../../models/tournament-sets');
 const TournamentStanding = require('../../models/tournament-standings');
 const { linkEntrantToPlayer } = require('../matching/link-players');
+const { isEventFinal } = require('./completion');
 
 const PER_PAGE = 75;
 
@@ -34,6 +35,12 @@ const PER_PAGE = 75;
 // tournament-entrants.js's StartggPlayerId field and
 // MicroServices/ranking-service's season power ranking, which is what
 // actually needed this distinction.
+const EVENT_STATE_QUERY = `
+  query EventState($eventId: ID!) {
+    event(id: $eventId) { id state }
+  }
+`;
+
 const ENTRANTS_QUERY = `
   query EventEntrants($eventId: ID!, $page: Int!, $perPage: Int!) {
     event(id: $eventId) {
@@ -277,21 +284,65 @@ function parseDisplayScore(displayScore) {
   return [Number(match[1]), Number(match[2])];
 }
 
+// People who registered early and withdrew before the event are no longer on
+// start.gg's entrant list. Drop their rows so they don't count as attendees.
+// Anyone who appears in a stored set or standing is kept.
+async function removeWithdrawnEntrants(tournamentDoc, idByStartggEntrantId) {
+  if (idByStartggEntrantId.size === 0) return 0;
+
+  const stale = await TournamentEntrant.find(
+    {
+      TournamentId: tournamentDoc._id,
+      Source: { $ne: 'liquipedia' },
+      StartggEntrantId: { $ne: null, $nin: Array.from(idByStartggEntrantId.keys()) },
+    },
+    '_id'
+  ).lean();
+  if (stale.length === 0) return 0;
+
+  const staleIds = stale.map((e) => e._id);
+  const [in1, in2, inStandings] = await Promise.all([
+    TournamentSet.distinct('Entrant1Id', { TournamentId: tournamentDoc._id, Entrant1Id: { $in: staleIds } }),
+    TournamentSet.distinct('Entrant2Id', { TournamentId: tournamentDoc._id, Entrant2Id: { $in: staleIds } }),
+    TournamentStanding.distinct('EntrantId', { TournamentId: tournamentDoc._id, EntrantId: { $in: staleIds } }),
+  ]);
+  const inUse = new Set([...in1, ...in2, ...inStandings].map(String));
+  const removable = staleIds.filter((id) => !inUse.has(String(id)));
+  if (removable.length === 0) return 0;
+
+  const { deletedCount } = await TournamentEntrant.deleteMany({ _id: { $in: removable } });
+  return deletedCount;
+}
+
 async function syncBracket(tournamentDoc) {
   if (!tournamentDoc.StartggEventId) {
     throw new Error(`Tournament "${tournamentDoc.Name}" has no StartggEventId — run matching first`);
   }
 
+  // Read the state BEFORE the results: if the event finishes while we're
+  // pulling, this run treats it as unfinished and the next one gets the rest.
+  const stateData = await gql(EVENT_STATE_QUERY, { eventId: tournamentDoc.StartggEventId });
+  if (!stateData.event) {
+    throw new Error(`start.gg has no event ${tournamentDoc.StartggEventId} (deleted or hidden)`);
+  }
+  const final = isEventFinal({
+    state: stateData.event.state,
+    endDate: tournamentDoc.EndDate || tournamentDoc.EventDate,
+  });
+
   const { count: entrantCount, idByStartggEntrantId } = await syncEntrants(tournamentDoc);
   const { count: standingCount } = await syncStandings(tournamentDoc, idByStartggEntrantId);
   const { count: setCount } = await syncSets(tournamentDoc, idByStartggEntrantId);
 
-  tournamentDoc.SyncStatus = 'synced';
+  const removedEntrants = final ? await removeWithdrawnEntrants(tournamentDoc, idByStartggEntrantId) : 0;
+
+  // 'matched' keeps an unfinished tournament in Phase 3's queue for next time.
+  tournamentDoc.SyncStatus = final ? 'synced' : 'matched';
   tournamentDoc.LastSyncedAt = new Date();
   tournamentDoc.EntrantCount = entrantCount;
   await tournamentDoc.save();
 
-  return { entrantCount, standingCount, setCount };
+  return { entrantCount, standingCount, setCount, removedEntrants, final };
 }
 
 module.exports = { syncBracket, fetchEntrantNodes, extractStartggPlayerId };

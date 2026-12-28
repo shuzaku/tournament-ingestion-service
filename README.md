@@ -95,6 +95,15 @@ forever. Once a tournament gives up, the run summary calls it out
 same `npm run reset-sync` treatment as any other stuck tournament, described
 below.
 
+### Phase 3 waits until a tournament is over
+
+A tournament is only marked `'synced'` once start.gg says the event is
+completed, or 14 days after its end date if the organizer never closed it.
+Until then its entrants are still pulled, but it stays `'matched'`, so every
+run syncs it again. Tournaments marked `'synced'` before they were over are
+picked up again automatically. Once an event is final, entrants who withdrew
+beforehand are removed. The rules are in `src/startgg/completion.js`.
+
 ### If you fix a matching bug after a run
 
 `matchAllDiscovered()` only ever queries `SyncStatus: 'discovered'` tournaments
