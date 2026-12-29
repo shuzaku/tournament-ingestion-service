@@ -21,6 +21,10 @@ function teamSize(text) {
   return found ? Number(found[1]) : 1;
 }
 
+// "Top 8" or "Finals": the end of a tournament whose earlier rounds are another
+// event. It holds the real placements, so its smaller count is no mistake.
+const isLastStage = (text) => /\btop\s*\d+\b|\bfinals?\b|\bplayoffs?\b/i.test(String(text || ''));
+
 const key = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 function daysOff(doc, event) {
@@ -82,7 +86,8 @@ function pickEvent(doc, events, linked, videogameId, strictDate = false) {
       // East and West ladders on one page, for example. Team events are left
       // out because the wiki counts players and start.gg counts teams.
       const other = counted.length === 1 && Number(counted[0].id) !== Number(linked.id) ? counted[0] : null;
-      if (other && size === 1 && doc.EntrantCount >= 8 && !sameCount(doc, linked) && teamSize(linked.name) === 1) {
+      if (other && size === 1 && doc.EntrantCount >= 8 && !sameCount(doc, linked) && teamSize(linked.name) === 1
+        && !isLastStage(linked.name)) {
         return { event: other, problem: `it had ${linked.numEntrants} entrants, not ${doc.EntrantCount}` };
       }
       return { event: linked };

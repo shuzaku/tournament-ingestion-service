@@ -37,6 +37,10 @@ const west = event(755322, 'Guilty Gear Strive West Coast Ladder (PC)', GGST, '2
 check(picked(page('CLG Run It Thursdays/4/West', 'Guilty Gear -STRIVE-', '2022-07-28', 109), [east, west], east, 33945), 755322, 'the player count tells two ladders apart');
 check(picked(page('CLG Run It Thursdays/4/East', 'Guilty Gear -STRIVE-', '2022-07-28', 163), [east, west], east, 33945), 755321, 'and leaves the right one alone');
 
+const ladder = event(746058, 'Guilty Gear Strive East Coast Ladder (PC)', GGST, '2022-07-14', 187);
+const top8 = event(746061, 'Guilty Gear Strive East Coast Top 8', GGST, '2022-07-15', 8);
+check(picked(page('CLG Run It Thursdays/2/East', 'Guilty Gear -STRIVE-', '2022-07-14', 187, '2022-07-15'), [ladder, top8], top8, 33945), 746061, 'a link to the final top 8 is not swapped for the ladder before it');
+
 // Links to a tournament without saying which event.
 const lcq = event(1049449, 'Red Bull Kumite 2024: Last Chance Qualifier', SF6, '2024-03-16', 256);
 const playIn = event(1050205, 'Red Bull Kumite 2024: Play-In', SF6, '2024-03-16', 8);
