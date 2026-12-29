@@ -19,6 +19,13 @@ const index = buildIndex(
     { startggPlayerId: 2, playerId: 'walker', matchMethod: 'manual', count: 1 },
     { startggPlayerId: 3, playerId: 'pink', matchMethod: 'exact-name', count: 1 },
     { startggPlayerId: 4, playerId: 'deleted', matchMethod: 'exact-name', count: 5 },
+    { startggPlayerId: 5, playerId: 'hato', matchMethod: 'exact-name', count: 3 },
+    { startggPlayerId: 6, playerId: 'hato', matchMethod: 'manual', count: 1 },
+  ],
+  [
+    { startggPlayerId: 5, playerId: 'hato' },
+    { startggPlayerId: 6, playerId: 'hato' },
+    { startggPlayerId: 7, playerId: 'walker' },
   ]
 );
 
@@ -35,6 +42,10 @@ const cases = [
   ['a link made by hand wins', 'Hato', 2, 'walker/account'],
   ['one earlier link loses to an exact name', 'Hato', 3, 'hato/exact-name'],
   ['links to deleted profiles are ignored', 'zzz', 4, null],
+  ['a separated account stays off that player', 'Hato', 5, null],
+  ['a separated account can still be someone else', 'Punk', 5, 'punk/exact-name'],
+  ['a later link made by hand beats the separation', 'Hato', 6, 'hato/account'],
+  ['separated, spelled loosely', 'Ending Walker', 7, null],
   ['source without accounts', 'Punk', null, 'punk/exact-name'],
 ];
 

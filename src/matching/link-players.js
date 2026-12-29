@@ -30,11 +30,15 @@ function loadCache() {
         },
         { $group: { _id: { a: '$StartggPlayerId', p: '$PlayerId', m: '$MatchMethod' }, count: { $sum: 1 } } },
       ]),
-    ]).then(([players, links]) => ({
+      TournamentEntrant.aggregate([
+        { $match: { NotPlayerId: { $ne: null }, StartggPlayerId: { $ne: null } } },
+        { $group: { _id: { a: '$StartggPlayerId', p: '$NotPlayerId' } } },
+      ]),
+    ]).then(([players, links, separated]) => ({
       players,
       index: buildIndex(players, links.map((l) => ({
         startggPlayerId: l._id.a, playerId: l._id.p, matchMethod: l._id.m, count: l.count,
-      }))),
+      })), separated.map((s) => ({ startggPlayerId: s._id.a, playerId: s._id.p }))),
     }));
     cachePromise.catch(() => { cachePromise = null; });
   }

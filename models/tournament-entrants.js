@@ -21,6 +21,9 @@ var TournamentEntrantSchema = new Schema({
 
   // Player-linking (see src/matching/link-players.js)
   PlayerId: { type: ObjectId, ref: 'Players', default: null, index: true },
+  // A player with the same name who this account is known NOT to be, so the
+  // import doesn't link them again.
+  NotPlayerId: { type: ObjectId, ref: 'Players' },
   MatchConfidence: { type: Number }, // 0-1, similarity score used to link PlayerId
   MatchMethod: {
     type: String,

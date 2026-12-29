@@ -24,8 +24,10 @@ function addFirst(map, key, value) {
  * @param {{ _id: any, Name: string, Slug?: string }[]} players
  * @param {{ startggPlayerId: number, playerId: any, matchMethod: string, count: number }[]} accountLinks
  *   how often each account was linked to each player by exact name or by hand
+ * @param {{ startggPlayerId: number, playerId: any }[]} separated
+ *   accounts known to be someone else with the same name as that player
  */
-function buildIndex(players, accountLinks) {
+function buildIndex(players, accountLinks, separated = []) {
   const ids = new Set(players.map((p) => String(p._id)));
   const byName = new Map();
   const bySlug = new Map();
@@ -53,14 +55,17 @@ function buildIndex(players, accountLinks) {
     byAccount.set(account, best);
   }
 
-  return { byName, bySlug, byLoose, byAccount };
+  const notPlayer = new Set(separated.map((s) => `${s.startggPlayerId}/${s.playerId}`));
+
+  return { byName, bySlug, byLoose, byAccount, notPlayer };
 }
 
 /** @returns {{ playerId: any, confidence: number, method: string } | null} */
 function choosePlayer(index, rawName, startggPlayerId) {
   const target = normalize(rawName);
-  const nameId = index.byName.get(target);
-  const slugId = index.bySlug.get(target);
+  const allowed = (id) => (id && !index.notPlayer.has(`${startggPlayerId}/${id}`) ? id : null);
+  const nameId = allowed(index.byName.get(target));
+  const slugId = allowed(index.bySlug.get(target));
   const exact = nameId
     ? { playerId: nameId, confidence: 1, method: 'exact-name' }
     : slugId ? { playerId: slugId, confidence: 1, method: 'exact-slug' } : null;
@@ -68,14 +73,14 @@ function choosePlayer(index, rawName, startggPlayerId) {
   // The account is the person, whatever tag they enter with this time. A single
   // earlier link is outvoted by a tag that is exactly someone's name.
   const known = startggPlayerId != null ? index.byAccount.get(startggPlayerId) : null;
-  if (known && (known.manual || known.count >= 2 || !exact)) {
+  if (known && (known.manual || (allowed(known.playerId) && (known.count >= 2 || !exact)))) {
     if (exact && String(exact.playerId) === String(known.playerId)) return exact;
     return { playerId: known.playerId, confidence: 1, method: 'account' };
   }
   if (exact) return exact;
 
   const loose = index.byLoose.get(looseKey(rawName)) || [];
-  return loose.length === 1 ? { playerId: loose[0], confidence: 0.95, method: 'fuzzy' } : null;
+  return loose.length === 1 && allowed(loose[0]) ? { playerId: loose[0], confidence: 0.95, method: 'fuzzy' } : null;
 }
 
 module.exports = { buildIndex, choosePlayer, looseKey };
