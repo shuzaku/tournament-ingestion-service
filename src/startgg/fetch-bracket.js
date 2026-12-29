@@ -20,6 +20,7 @@ const TournamentSet = require('../../models/tournament-sets');
 const TournamentStanding = require('../../models/tournament-standings');
 const { linkEntrantToPlayer } = require('../matching/link-players');
 const { isEventFinal } = require('./completion');
+const { parseDisplayScore } = require('./parse-score');
 
 const PER_PAGE = 75;
 
@@ -274,7 +275,11 @@ async function syncSetPages(tournamentDoc, idByStartggEntrantId, filters = null)
         ? idByStartggEntrantId.get(Number(node.winnerId))
         : null;
 
-      const [score1, score2] = parseDisplayScore(node.displayScore);
+      const [score1, score2] = parseDisplayScore(
+        node.displayScore,
+        slot1 && slot1.entrant && slot1.entrant.name,
+        slot2 && slot2.entrant && slot2.entrant.name
+      );
 
       await TournamentSet.findOneAndUpdate(
         { TournamentId: tournamentDoc._id, StartggSetId: startggSetId },
@@ -308,16 +313,6 @@ async function syncSetPages(tournamentDoc, idByStartggEntrantId, filters = null)
   }
 
   return { count: seen - skippedUnidentified, skippedUnidentified };
-}
-
-// displayScore is typically something like "2 - 0" or "W 2-0" — best-effort
-// parse, falls back to [null, null] rather than guessing on unusual formats
-// (DQs, walkovers, etc.).
-function parseDisplayScore(displayScore) {
-  if (!displayScore) return [null, null];
-  const match = /(-?\d+)\D+(-?\d+)/.exec(displayScore);
-  if (!match) return [null, null];
-  return [Number(match[1]), Number(match[2])];
 }
 
 // People who registered early and withdrew before the event are no longer on
