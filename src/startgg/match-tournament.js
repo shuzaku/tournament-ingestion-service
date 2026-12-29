@@ -25,12 +25,14 @@ const stringSimilarity = require('string-similarity');
 const { gql } = require('./client');
 const Tournaments = require('../../models/tournaments');
 const { mirrorImageToCloudinary } = require('../utils/mirror-image-to-cloudinary');
+const { pickEvent, isQualifierName } = require('./pick-event');
+
+const EVENT_FIELDS = 'id name slug startAt numEntrants videogame { id name }';
 
 const EVENT_BY_SLUG_QUERY = `
-  query GetEventBySlug($slug: String) {
+  query GetEventBySlug($slug: String, $videogameId: [ID]) {
     event(slug: $slug) {
-      id
-      name
+      ${EVENT_FIELDS}
       tournament {
         id
         name
@@ -38,6 +40,7 @@ const EVENT_BY_SLUG_QUERY = `
           type
           url
         }
+        events(filter: { videogameId: $videogameId }) { ${EVENT_FIELDS} }
       }
     }
   }
@@ -52,11 +55,7 @@ const EVENTS_BY_TOURNAMENT_QUERY = `
         type
         url
       }
-      events(filter: { videogameId: $videogameId }) {
-        id
-        name
-        slug
-      }
+      events(filter: { videogameId: $videogameId }) { ${EVENT_FIELDS} }
     }
   }
 `;
@@ -122,13 +121,12 @@ function pickBestImage(images) {
 // slots", Clash of the Olympians' "…-gold-qualifier"), which says nothing
 // about the event being a last-chance bracket. Narrowing to LCQ/last-chance
 // keeps the EWC-class bug caught without unmatching legitimate events.
-function isQualifierName(text) {
-  return /last[\s_-]*chance|(^|[^a-z])lcq([^a-z]|$)/i.test(String(text || ''));
-}
+// (isQualifierName itself is in pick-event.js.)
 
 const NAME_MATCH_THRESHOLD = 0.6;
 const MAX_FALLBACK_PAGES = 20; // safety cap even with date scoping — 20 pages * 50/page = 1000 tournaments
 const DATE_WINDOW_DAYS = 30; // +/- window around EventDate when it's known
+const MAX_NAME_CANDIDATES = 5; // closest names to look inside for the right event
 const NO_DATE_FALLBACK_PAGES = 3; // much tighter cap when we have no date to scope by, to limit damage from an unscoped scan
 
 // Extracts and normalizes a start.gg slug from a Liquipedia `startgg=` field.
@@ -202,37 +200,56 @@ async function matchViaStartggRef(tournamentDoc, videogameId) {
       console.warn(`[match] "${slug}" has no event for videogame ${videogameId} ("${tournamentDoc.Name}") — leaving unmatched rather than guessing`);
       return null;
     }
-    if (events.length > 1) {
-      console.warn(
-        `[match] "${slug}" has ${events.length} events for videogame ${videogameId} — ` +
-        `defaulting to event ${events[0].id} ("${events[0].name}"), verify manually.`
-      );
+    const { event, unsure } = pickEvent(tournamentDoc, events, null, videogameId);
+    if (!event) {
+      console.warn(`[match] "${slug}" has no event at the right time for "${tournamentDoc.Name}" — the wiki link is probably for another tournament`);
+      return null;
     }
+    if (unsure) warnUnsure(slug, events, event);
 
     return {
       method: 'startgg-ref-tournament',
-      startggEventId: Number(events[0].id),
+      startggEventId: Number(event.id),
       startggId: Number(tourney.id),
-      startggSlug: events[0].slug || slug,
+      startggSlug: event.slug || slug,
       confidence: 1,
       imageUrl: pickBestImage(tourney.images),
     };
   }
 
-  const data = await gql(EVENT_BY_SLUG_QUERY, { slug });
+  const data = await gql(EVENT_BY_SLUG_QUERY, { slug, videogameId: videogameId ? [videogameId] : [] });
   if (!data.event) {
     console.warn(`[match] startgg ref "${slug}" on "${tournamentDoc.Name}" didn't resolve to a real event`);
     return null;
   }
 
+  const tourney = data.event.tournament;
+  // Without a videogame id the filter is empty, so these would be every game's.
+  const sameGame = (videogameId && tourney && tourney.events) || [];
+  const { event, problem } = pickEvent(tournamentDoc, sameGame, data.event, videogameId);
+  if (problem) {
+    console.warn(
+      `[match] "${tournamentDoc.Name}" links to "${data.event.name}" but ${problem} — ` +
+      (event ? `using "${event.name}" instead` : 'ignoring the link')
+    );
+  }
+  if (!event) return null;
+
   return {
     method: 'startgg-ref',
-    startggEventId: Number(data.event.id),
-    startggId: data.event.tournament ? Number(data.event.tournament.id) : null,
-    startggSlug: slug,
+    startggEventId: Number(event.id),
+    startggId: tourney ? Number(tourney.id) : null,
+    startggSlug: event === data.event ? slug : event.slug,
     confidence: 1,
-    imageUrl: pickBestImage(data.event.tournament && data.event.tournament.images),
+    imageUrl: pickBestImage(tourney && tourney.images),
   };
+}
+
+function warnUnsure(where, events, event) {
+  console.warn(
+    `[match] "${where}" has ${events.length} events for this game — ` +
+    `defaulting to event ${event.id} ("${event.name}"), verify manually.`
+  );
 }
 
 async function matchViaFuzzySearch(tournamentDoc, videogameId) {
@@ -262,7 +279,7 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
     tournamentDoc.LiquipediaPageTitle || tournamentDoc.Name
   );
 
-  let best = null;
+  const candidates = [];
   let rejectedForQualifierMismatch = 0;
   for (let page = 1; page <= maxPages; page += 1) {
     const data = await gql(TOURNAMENTS_BY_VIDEOGAME_QUERY, { perPage: 50, page, videogameId, afterDate, beforeDate });
@@ -288,16 +305,14 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
       }
 
       const score = similarity * 0.7 + dateScore * 0.3;
-      if (!best || score > best.score) {
-        best = { candidate, score, similarity };
-      }
+      if (similarity >= NAME_MATCH_THRESHOLD) candidates.push({ candidate, score });
     });
 
     const totalPages = data.tournaments && data.tournaments.pageInfo && data.tournaments.pageInfo.totalPages;
     if (!totalPages || page >= totalPages) break;
   }
 
-  if (!best || best.similarity < NAME_MATCH_THRESHOLD) {
+  if (candidates.length === 0) {
     if (rejectedForQualifierMismatch > 0) {
       console.warn(
         `[match] no match for "${tournamentDoc.Name}" — rejected ${rejectedForQualifierMismatch} ` +
@@ -308,40 +323,30 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
     return null;
   }
 
-  // A start.gg tournament can host events for multiple games (a weekly with
-  // both SF6 and GGST brackets, say) — resolve the specific event for our
-  // target game rather than assuming tournament id == event id.
-  let startggEventId = null;
-  try {
+  // The closest name can still be last week's tournament, so look inside the
+  // closest few for an event of the right game on the right date.
+  candidates.sort((x, y) => y.score - x.score);
+  for (const { candidate, score } of candidates.slice(0, MAX_NAME_CANDIDATES)) {
     const eventsData = await gql(EVENTS_BY_TOURNAMENT_QUERY, {
-      tourneySlug: best.candidate.slug,
+      tourneySlug: candidate.slug,
       videogameId: [videogameId],
     });
     const events = (eventsData.tournament && eventsData.tournament.events) || [];
-    if (events.length === 1) {
-      startggEventId = Number(events[0].id);
-    } else if (events.length > 1) {
-      // Multiple events for this game at one tournament (pools + finals split,
-      // or singles + doubles) — take the first and flag it for review rather
-      // than guessing which is "the" bracket.
-      startggEventId = Number(events[0].id);
-      console.warn(
-        `[match] "${best.candidate.name}" has ${events.length} events for videogame ${videogameId} — ` +
-        `defaulting to event ${events[0].id} ("${events[0].name}"), verify manually.`
-      );
+    const { event, unsure } = pickEvent(tournamentDoc, events, null, videogameId, true);
+    if (event) {
+      if (unsure) warnUnsure(candidate.name, events, event);
+      return {
+        method: 'fuzzy',
+        startggEventId: Number(event.id),
+        startggId: Number(candidate.id),
+        startggSlug: candidate.slug,
+        confidence: score,
+        imageUrl: pickBestImage(candidate.images),
+      };
     }
-  } catch (err) {
-    console.error(`[match] failed to resolve event id for tournament "${best.candidate.slug}":`, err.message);
   }
 
-  return {
-    method: 'fuzzy',
-    startggEventId,
-    startggId: Number(best.candidate.id),
-    startggSlug: best.candidate.slug,
-    confidence: best.score,
-    imageUrl: pickBestImage(best.candidate.images),
-  };
+  return null;
 }
 
 async function matchTournament(tournamentDoc, videogameId) {
@@ -375,7 +380,16 @@ async function matchAllDiscovered(gameConfigsByDisplayName) {
     const gameConfig = gameConfigsByDisplayName.get(doc.SourceGame);
     const videogameId = gameConfig ? gameConfig.startggVideogameId : null;
 
-    const match = await matchTournament(doc, videogameId);
+    let match = await matchTournament(doc, videogameId);
+
+    // One event's results belong to one tournament.
+    const owner = match && await Tournaments.findOne(
+      { StartggEventId: match.startggEventId, _id: { $ne: doc._id } }, 'Name LiquipediaPageTitle'
+    ).lean();
+    if (owner) {
+      console.warn(`[match] "${doc.LiquipediaPageTitle || doc.Name}" matches event ${match.startggEventId}, which "${owner.LiquipediaPageTitle || owner.Name}" already has — leaving it unmatched`);
+      match = null;
+    }
 
     if (match) {
       doc.StartggId = match.startggId;
