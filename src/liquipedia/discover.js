@@ -5,8 +5,9 @@
 // and upsert into the Tournaments collection with SyncStatus: 'discovered'
 // (or leave alone if it's already further along, e.g. 'matched'/'synced' from
 // a previous run — discovery should never regress sync progress).
-const { getAllCategoryMembers, eachPageWikitext } = require('./client');
+const { getAllCategoryMembers, eachPageWikitext, getPageMoves } = require('./client');
 const { normalizeTournamentPage } = require('./normalize');
+const { findExisting } = require('./existing-tournament');
 const Tournaments = require('../../models/tournaments');
 const { resolveGameDoc } = require('../matching/resolve-game-doc');
 const { mirrorImageToCloudinary, isAlreadyMirrored } = require('../utils/mirror-image-to-cloudinary');
@@ -22,6 +23,32 @@ const SUBPAGE_SUFFIXES = [
 
 function looksLikeDetailSubpage(pageTitle) {
   return SUBPAGE_SUFFIXES.some((suffix) => pageTitle.includes(suffix));
+}
+
+// Loads what is needed to tell whether a page that is new to the import is a
+// tournament that is already saved. Returns null when every page is known.
+async function loadSavedTournaments(candidates, gameConfig, gameMatch) {
+  const fields = 'Name EventDate LiquipediaPageTitle LiquipediaStartggRef SyncStatus Image';
+  const known = new Set(await Tournaments.distinct('LiquipediaPageTitle', { LiquipediaPageTitle: { $in: candidates } }));
+  if (candidates.every((title) => known.has(title))) return null;
+
+  const saved = await Tournaments.find(
+    { SourceGame: gameConfig.displayName, LiquipediaPageTitle: { $nin: [null, ''] } }, fields
+  ).lean();
+  // A tournament with several games is a parent of the per-game pages, not a
+  // copy of one, so only those with exactly this game count.
+  const unlinked = gameMatch ? await Tournaments.find({
+    LiquipediaPageTitle: { $in: [null, ''] },
+    $or: [
+      { Games: { $size: 1, $all: [gameMatch.id] } },
+      { GameId: gameMatch.id, 'Games.1': { $exists: false } },
+    ],
+  }, fields).lean() : [];
+
+  const listed = new Set(candidates);
+  const unlisted = saved.map((doc) => doc.LiquipediaPageTitle).filter((title) => !listed.has(title));
+  const { moved, missing } = await getPageMoves(unlisted);
+  return { saved, unlinked, moved, missing, listed };
 }
 
 async function discoverGame(gameConfig, { onTournament } = {}) {
@@ -66,6 +93,17 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
   let upserted = 0;
   const errors = [];
 
+  let savedTournaments;
+  try {
+    savedTournaments = await loadSavedTournaments(candidates, gameConfig, gameMatch);
+  } catch (err) {
+    // Without this, renamed pages would be added as second copies. New pages
+    // wait for the next run; known ones are still updated below.
+    console.error(`[discover] could not check "${gameConfig.displayName}" for renamed pages, adding no new tournaments this run:`, err.message);
+    errors.push(`renamed page check: ${err.message}`);
+    savedTournaments = { failed: true };
+  }
+
   for await (const [pageTitle, wikitext, readError] of eachPageWikitext(candidates)) {
     try {
       if (readError) throw readError;
@@ -80,7 +118,8 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
         continue;
       }
 
-      await upsertDiscoveredTournament(normalized, gameConfig, gameMatch);
+      const id = await upsertDiscoveredTournament(normalized, gameConfig, gameMatch, savedTournaments);
+      if (!id) continue;
       upserted += 1;
       if (onTournament) onTournament(normalized);
     } catch (err) {
@@ -99,8 +138,24 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
 // on every pass regardless of status — it was previously only set at insert
 // time, which is why most existing tournaments ended up with an empty
 // Games array and no way to recover it short of a backfill.
-async function upsertDiscoveredTournament(normalized, gameConfig, gameMatch) {
-  const existing = await Tournaments.findOne({ LiquipediaPageTitle: normalized.LiquipediaPageTitle });
+//
+// A page that is new to the import may still be a saved tournament: see
+// existing-tournament.js. Returns null when nothing was saved.
+async function upsertDiscoveredTournament(normalized, gameConfig, gameMatch, savedTournaments) {
+  let existing = await Tournaments.findOne({ LiquipediaPageTitle: normalized.LiquipediaPageTitle });
+  let link = null;
+  if (!existing && savedTournaments) {
+    if (savedTournaments.failed) return null;
+    link = findExisting(normalized, savedTournaments);
+    if (link) {
+      const oldTitle = link.doc.LiquipediaPageTitle;
+      console.log(`[discover] "${normalized.LiquipediaPageTitle}" is the saved tournament "${link.doc.Name}" ` +
+        `(${link.reason}${oldTitle ? `, was "${oldTitle}"` : ''})`);
+      // Two pages for one event that are both still listed: keep the one in use.
+      if (oldTitle && savedTournaments.listed.has(oldTitle)) return null;
+      existing = link.doc;
+    }
+  }
 
   const setFields = {
     Name: normalized.Name,
@@ -141,6 +196,16 @@ async function upsertDiscoveredTournament(normalized, gameConfig, gameMatch) {
     setFields.Games = [gameMatch.id];
   }
 
+  if (link) {
+    setFields.LiquipediaPageTitle = normalized.LiquipediaPageTitle;
+    // One made on the site has no status, and needs one to be matched to start.gg.
+    if (!existing.SyncStatus) setFields.SyncStatus = 'discovered';
+    // Each saved tournament can be only one page.
+    savedTournaments.saved = savedTournaments.saved.filter((doc) => doc !== existing);
+    savedTournaments.unlinked = savedTournaments.unlinked.filter((doc) => doc !== existing);
+    savedTournaments.saved.push({ ...existing, ...setFields });
+  }
+
   if (existing) {
     await Tournaments.updateOne({ _id: existing._id }, { $set: setFields });
     return existing._id;
@@ -153,6 +218,7 @@ async function upsertDiscoveredTournament(normalized, gameConfig, gameMatch) {
     SyncStatus: 'discovered',
   });
   await doc.save();
+  if (savedTournaments) savedTournaments.saved.push(doc.toObject());
   return doc._id;
 }
 

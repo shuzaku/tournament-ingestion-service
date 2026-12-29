@@ -230,4 +230,33 @@ async function* eachPageWikitext(titles) {
   }
 }
 
-module.exports = { getAllCategoryMembers, getPageWikitext, eachPageWikitext, getSubpageTitles };
+// Finds out what became of pages that are no longer listed. Returns
+//   moved:   Map of old title -> title it now redirects to
+//   missing: Set of titles that no longer exist
+// Redirects to one section of a page are left out: that page is about more
+// than the old one was.
+async function getPageMoves(titles) {
+  const moved = new Map();
+  const missing = new Set();
+  for (let i = 0; i < titles.length; i += PAGES_PER_REQUEST) {
+    const batch = titles.slice(i, i + PAGES_PER_REQUEST);
+    const data = await apiQuery({ action: 'query', redirects: '1', titles: batch.join('|') });
+    const query = data.query || {};
+    const normalized = new Map((query.normalized || []).map((n) => [n.from, n.to]));
+    const redirects = new Map((query.redirects || []).map((r) => [r.from, r]));
+    const gone = new Set(Object.values(query.pages || {}).filter((p) => 'missing' in p).map((p) => p.title));
+    batch.forEach((title) => {
+      let now = normalized.get(title) || title;
+      let section = false;
+      for (let hop = 0; hop < 5 && redirects.has(now); hop += 1) {
+        section = section || Boolean(redirects.get(now).tofragment);
+        now = redirects.get(now).to;
+      }
+      if (gone.has(now)) missing.add(title);
+      else if (now !== title && !section) moved.set(title, now);
+    });
+  }
+  return { moved, missing };
+}
+
+module.exports = { getAllCategoryMembers, getPageWikitext, eachPageWikitext, getSubpageTitles, getPageMoves };
