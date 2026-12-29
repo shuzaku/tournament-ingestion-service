@@ -10,45 +10,50 @@ const fs = require('fs');
 const path = require('path');
 const stringSimilarity = require('string-similarity');
 const Players = require('../../models/players');
+const TournamentEntrant = require('../../models/tournament-entrants');
+const { buildIndex, choosePlayer } = require('./choose-player');
 
-const FUZZY_THRESHOLD = 0.82; // conservative — false positives (wrong player linked) are worse than false negatives here
-
-let playerCache = null; // { Name, Slug, _id }[] — loaded once per process run
+let cachePromise = null; // players and account links, loaded once per process run
 const reviewQueue = [];
 
-async function loadPlayerCache() {
-  if (playerCache) return playerCache;
-  playerCache = await Players.find({}, 'Name Slug').lean();
-  return playerCache;
+function loadCache() {
+  if (!cachePromise) {
+    cachePromise = Promise.all([
+      Players.find({}, 'Name Slug').lean(),
+      TournamentEntrant.aggregate([
+        {
+          $match: {
+            StartggPlayerId: { $ne: null },
+            PlayerId: { $ne: null },
+            MatchMethod: { $in: ['manual', 'exact-name', 'exact-slug'] },
+          },
+        },
+        { $group: { _id: { a: '$StartggPlayerId', p: '$PlayerId', m: '$MatchMethod' }, count: { $sum: 1 } } },
+      ]),
+    ]).then(([players, links]) => ({
+      players,
+      index: buildIndex(players, links.map((l) => ({
+        startggPlayerId: l._id.a, playerId: l._id.p, matchMethod: l._id.m, count: l.count,
+      }))),
+    }));
+    cachePromise.catch(() => { cachePromise = null; });
+  }
+  return cachePromise;
 }
 
-function normalize(name) {
-  return (name || '').trim().toLowerCase();
-}
+// startggPlayerId: the entrant's start.gg account, when the source has one.
+async function linkEntrantToPlayer(rawName, startggPlayerId = null) {
+  const { players, index } = await loadCache();
+  const link = choosePlayer(index, rawName, startggPlayerId);
+  if (link) return link;
 
-async function linkEntrantToPlayer(rawName) {
-  const players = await loadPlayerCache();
-  const target = normalize(rawName);
-
-  const exactName = players.find((p) => normalize(p.Name) === target);
-  if (exactName) {
-    return { playerId: exactName._id, confidence: 1, method: 'exact-name' };
-  }
-
-  const exactSlug = players.find((p) => p.Slug && normalize(p.Slug) === target);
-  if (exactSlug) {
-    return { playerId: exactSlug._id, confidence: 1, method: 'exact-slug' };
-  }
-
+  // The closest name is only a hint for the review log, never a link.
+  const target = (rawName || '').trim().toLowerCase();
   let best = null;
   players.forEach((p) => {
-    const score = stringSimilarity.compareTwoStrings(target, normalize(p.Name));
+    const score = stringSimilarity.compareTwoStrings(target, (p.Name || '').trim().toLowerCase());
     if (!best || score > best.score) best = { player: p, score };
   });
-
-  if (best && best.score >= FUZZY_THRESHOLD) {
-    return { playerId: best.player._id, confidence: best.score, method: 'fuzzy' };
-  }
 
   reviewQueue.push({
     rawName,

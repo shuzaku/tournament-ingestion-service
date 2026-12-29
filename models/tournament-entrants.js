@@ -24,7 +24,7 @@ var TournamentEntrantSchema = new Schema({
   MatchConfidence: { type: Number }, // 0-1, similarity score used to link PlayerId
   MatchMethod: {
     type: String,
-    enum: ['exact-name', 'exact-slug', 'fuzzy', 'unmatched'],
+    enum: ['exact-name', 'exact-slug', 'account', 'fuzzy', 'manual', 'unmatched'],
     default: 'unmatched'
   },
 }, {

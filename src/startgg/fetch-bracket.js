@@ -142,7 +142,8 @@ async function syncEntrants(tournamentDoc) {
 
   for (const node of entrantNodes) {
     const rawName = (node.participants && node.participants[0] && node.participants[0].gamerTag) || 'Unknown';
-    const linkResult = await linkEntrantToPlayer(rawName);
+    const startggPlayerId = extractStartggPlayerId(node);
+    const linkResult = await linkEntrantToPlayer(rawName, startggPlayerId);
 
     const doc = await TournamentEntrant.findOneAndUpdate(
       { TournamentId: tournamentDoc._id, StartggEntrantId: Number(node.id) },
@@ -151,7 +152,7 @@ async function syncEntrants(tournamentDoc) {
           TournamentId: tournamentDoc._id,
           StartggEntrantId: Number(node.id),
           StartggParticipantId: node.participants && node.participants[0] ? Number(node.participants[0].id) : null,
-          StartggPlayerId: extractStartggPlayerId(node),
+          StartggPlayerId: startggPlayerId,
           RawName: rawName,
           PlayerId: linkResult.playerId,
           MatchConfidence: linkResult.confidence,
