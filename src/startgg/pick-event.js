@@ -25,6 +25,8 @@ function teamSize(text) {
 // event. It holds the real placements, so its smaller count is no mistake.
 const isLastStage = (text) => /\btop\s*\d+\b|\bfinals?\b|\bplayoffs?\b/i.test(String(text || ''));
 
+const isTeamEvent = (text) => teamSize(text) > 1 || /\b(teams?|crews?|duos?|trios?|doubles)\b/i.test(String(text || ''));
+
 const key = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 function daysOff(doc, event) {
@@ -36,6 +38,28 @@ function daysOff(doc, event) {
 }
 
 const sameCount = (doc, event) => Boolean(doc.EntrantCount) && doc.EntrantCount === event.numEntrants;
+
+// Whether the player counts are too far apart for this to be the same event.
+// Only for tournaments found by name: "Douyu Street Fighter 6 Invitational"
+// (64 players) was close enough to "Street Fighter 6 Inferno" (31) in name and
+// date. A nearly identical name is allowed a wider gap, because half the
+// sign-ups for a free online qualifier can fail to show up.
+const MIN_COUNT_RATIO = 0.7;
+const MIN_COUNT_RATIO_SAME_NAME = 0.4;
+const COUNT_SLACK = 4; // a few players is a big share of a small event
+function countsDisagree(doc, event, sameName = false) {
+  const least = sameName ? MIN_COUNT_RATIO_SAME_NAME : MIN_COUNT_RATIO;
+  const wiki = doc.EntrantCount;
+  const startgg = event.numEntrants;
+  if (!wiki || !startgg) return false;
+  if (Math.abs(wiki - startgg) <= COUNT_SLACK) return false;
+  if (startgg > wiki) return wiki / startgg < least;
+  // The wiki counts a team event's players and start.gg its teams, and a final
+  // stage has only the players who reached it, so fewer is no mistake there.
+  const page = `${doc.LiquipediaPageTitle || ''} ${doc.Name || ''}`;
+  if (isTeamEvent(page) || isTeamEvent(event.name) || isLastStage(event.name)) return false;
+  return startgg / wiki < least;
+}
 
 // Why this event can't be the one, or null. With strictDate, a matching player
 // count doesn't excuse a wrong date: two weeks of a weekly can have the same.
@@ -60,13 +84,22 @@ function bestOf(doc, events) {
  * @param {Array} events the start.gg tournament's events for the right game
  * @param {object} [linked] the event the page links to, if it links to one
  * @param {string|number} [videogameId] start.gg's id for the right game
- * @param {boolean} [strictDate] for tournaments found by name instead of by link
- * @returns {{ event: object|null, problem?: string }} problem says why the linked event was not used
+ * @param {boolean} [strictDate] for tournaments found by name instead of by link: the date and player count must fit
+ * @param {boolean} [sameName] when found by name, whether the two names are nearly identical
+ * @returns {{ event: object|null, problem?: string }} problem says why the linked event was not used,
+ *   or why nothing found by name was
  */
-function pickEvent(doc, events, linked, videogameId, strictDate = false) {
+function pickEvent(doc, events, linked, videogameId, strictDate = false, sameName = false) {
   const size = teamSize(doc.LiquipediaPageTitle || doc.Name);
   // When the page links to an event, anything else needs the right date too.
   let fits = events.filter((e) => !problemWith(doc, e, strictDate || Boolean(linked)));
+  if (strictDate) {
+    const sized = fits.filter((e) => !countsDisagree(doc, e, sameName));
+    if (fits.length > 0 && sized.length === 0) {
+      return { event: null, problem: `it had ${fits[0].numEntrants} entrants, not ${doc.EntrantCount}` };
+    }
+    fits = sized;
+  }
   if (fits.some((e) => teamSize(e.name) === size)) fits = fits.filter((e) => teamSize(e.name) === size);
   const counted = fits.filter((e) => sameCount(doc, e));
 
@@ -98,4 +131,4 @@ function pickEvent(doc, events, linked, videogameId, strictDate = false) {
   return { event: bestOf(doc, fits), problem, unsure: fits.length > 1 };
 }
 
-module.exports = { pickEvent, problemWith, isQualifierName, teamSize };
+module.exports = { pickEvent, problemWith, countsDisagree, isQualifierName, teamSize };

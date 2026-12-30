@@ -124,6 +124,7 @@ function pickBestImage(images) {
 // (isQualifierName itself is in pick-event.js.)
 
 const NAME_MATCH_THRESHOLD = 0.6;
+const SAME_NAME = 0.85; // close enough to allow a wider gap in player counts
 const MAX_FALLBACK_PAGES = 20; // safety cap even with date scoping — 20 pages * 50/page = 1000 tournaments
 const DATE_WINDOW_DAYS = 30; // +/- window around EventDate when it's known
 const MAX_NAME_CANDIDATES = 5; // closest names to look inside for the right event
@@ -305,7 +306,7 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
       }
 
       const score = similarity * 0.7 + dateScore * 0.3;
-      if (similarity >= NAME_MATCH_THRESHOLD) candidates.push({ candidate, score });
+      if (similarity >= NAME_MATCH_THRESHOLD) candidates.push({ candidate, score, similarity });
     });
 
     const totalPages = data.tournaments && data.tournaments.pageInfo && data.tournaments.pageInfo.totalPages;
@@ -326,13 +327,14 @@ async function matchViaFuzzySearch(tournamentDoc, videogameId) {
   // The closest name can still be last week's tournament, so look inside the
   // closest few for an event of the right game on the right date.
   candidates.sort((x, y) => y.score - x.score);
-  for (const { candidate, score } of candidates.slice(0, MAX_NAME_CANDIDATES)) {
+  for (const { candidate, score, similarity } of candidates.slice(0, MAX_NAME_CANDIDATES)) {
     const eventsData = await gql(EVENTS_BY_TOURNAMENT_QUERY, {
       tourneySlug: candidate.slug,
       videogameId: [videogameId],
     });
     const events = (eventsData.tournament && eventsData.tournament.events) || [];
-    const { event, unsure } = pickEvent(tournamentDoc, events, null, videogameId, true);
+    const { event, unsure, problem } = pickEvent(tournamentDoc, events, null, videogameId, true, similarity >= SAME_NAME);
+    if (!event && problem) console.warn(`[match] "${tournamentDoc.Name}" is not "${candidate.name}" — ${problem}`);
     if (event) {
       if (unsure) warnUnsure(candidate.name, events, event);
       return {

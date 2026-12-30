@@ -76,6 +76,26 @@ const week = event(4, 'Tekken 8', T8, '2024-08-06', 20);
 check(picked(page('Long Event', 'Tekken 8', '2024-08-01', 300, '2024-08-05'), [week], week, 49783), 4, 'days are counted from the last day of the event');
 check(picked({ Name: 'No date', SourceGame: 'Tekken 8' }, [week], week, 49783), 4, 'a page with no date keeps its link');
 
+// Found by name: the player count has to be close too.
+const byName = (doc, events, sameName) => picked(doc, events, null, null, true, sameName);
+const inferno = event(20, 'SF6', SF6, '2023-07-09', 31);
+const douyu = page('Douyu SF6 Invitational/1', 'Street Fighter 6', '2023-07-07', 64);
+check(byName(douyu, [inferno]), null, 'half the players means another tournament');
+check(picked(douyu, [inferno], inferno, 43868), 20, 'but a wiki link is still trusted');
+check(pickEvent(douyu, [inferno], null, null, true).problem, 'it had 31 entrants, not 64', 'and the reason is given');
+check(byName(page('RAGE/2024/SF6', 'Street Fighter 6', '2024-03-24', 16), [event(21, 'Double Elimination Bracket', SF6, '2024-03-23', 26)]), null, 'too many players is refused too');
+check(byName(page('QOR GAMING Pre-EVO SHOWDOWN/2024', 'Tekken 8', '2024-07-14', 123), [event(22, 'Tekken 8', T8, '2024-07-14', 96)]), 22, 'some no-shows are fine');
+check(byName(page('Small Weekly', 'Tekken 8', '2024-07-14', 8), [event(23, 'Tekken 8', T8, '2024-07-14', 5)]), 23, 'so are a few players at a small event');
+const qualifier = event(24, 'Online Qualifier', T8, '2025-03-01', 88);
+check(byName(page('Online Round/North America/1', 'Tekken 8', '2025-03-01', 54), [qualifier]), null, 'many no-shows are refused when the name is only similar');
+check(byName(page('Online Round/North America/1', 'Tekken 8', '2025-03-01', 54), [qualifier], true), 24, 'and allowed when the name is nearly identical');
+const favSingles = event(25, 'SF6 SINGLE OPEN TOURNAMENT', SF6, '2023-12-29', 285);
+check(byName(page('FAV CUP/2023/3v3', 'Street Fighter 6', '2023-12-30', 18), [favSingles], true), null, 'a 3v3 page never gets the singles event');
+check(byName(page('Ultimate Fighting Arena/2024/Teams Cup', 'Street Fighter 6', '2024-09-13', 40), [event(26, 'INTERNATIONAL TEAM CUP - SF6', SF6, '2024-09-13', 8)]), 26, 'a team event counts teams, not players');
+check(byName(page('Some Major/2024', 'Tekken 8', '2024-07-14', 200), [event(27, 'Tekken 8 Top 16', T8, '2024-07-14', 16)]), 27, 'a final stage has fewer players');
+check(byName(page('No Count', 'Tekken 8', '2024-07-14'), [event(28, 'Tekken 8', T8, '2024-07-14', 90)]), 28, 'a page with no player count is not held back');
+check(byName(douyu, [inferno, event(29, 'SF6 Main', SF6, '2023-07-07', 60)]), 29, 'the event with the right count is chosen instead');
+
 check(teamSize('SF6 2v2'), 2, '2v2 is a team of two');
 check(teamSize('Tekken 8 1v1 Double Elimination'), 1, '1v1 is not a team');
 check(teamSize('Evo 2024 vs 2023'), 1, 'years are not a team size');

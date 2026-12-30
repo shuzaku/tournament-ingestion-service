@@ -111,6 +111,16 @@ run syncs it again. Tournaments marked `'synced'` before they were over are
 picked up again automatically. Once an event is final, entrants who withdrew
 beforehand are removed. The rules are in `src/startgg/completion.js`.
 
+### Tournaments found by name
+
+A page with no working start.gg link is matched by name and date. If the wiki
+gives a player count, start.gg's has to be close to it too: at least 70% of the
+larger number, or 40% when the names are nearly identical. Team events and final
+stages may have fewer. Until sign-ups fill, an upcoming event can fail this; it
+is tried again each run until 30 days after the event. The rule is
+`countsDisagree` in `src/startgg/pick-event.js`, and links from the wiki don't
+go through it.
+
 ### If you fix a matching bug after a run
 
 `matchAllDiscovered()` looks for `SyncStatus: 'discovered'` tournaments, and for
