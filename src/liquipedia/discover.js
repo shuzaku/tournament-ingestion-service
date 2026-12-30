@@ -8,6 +8,7 @@
 const { getAllCategoryMembers, eachPageWikitext, getPageMoves } = require('./client');
 const { normalizeTournamentPage } = require('./normalize');
 const { findExisting } = require('./existing-tournament');
+const { gameFromTitle } = require('./page-game');
 const Tournaments = require('../../models/tournaments');
 const { resolveGameDoc } = require('../matching/resolve-game-doc');
 const { mirrorImageToCloudinary, isAlreadyMirrored } = require('../utils/mirror-image-to-cloudinary');
@@ -104,6 +105,15 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
     savedTournaments = { failed: true };
   }
 
+  // Pages listed under this game by mistake are saved under their own.
+  const otherGames = new Map(); // game key -> { config, match }
+  async function resolveOtherGame(config) {
+    if (!otherGames.has(config.key)) {
+      otherGames.set(config.key, { config, match: await resolveGameDoc(config.displayName) });
+    }
+    return otherGames.get(config.key);
+  }
+
   for await (const [pageTitle, wikitext, readError] of eachPageWikitext(candidates)) {
     try {
       if (readError) throw readError;
@@ -112,13 +122,22 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
         continue;
       }
 
-      const normalized = normalizeTournamentPage(pageTitle, wikitext, gameConfig);
+      const titleGame = gameFromTitle(pageTitle);
+      let game = { config: gameConfig, match: gameMatch };
+      let saved = savedTournaments;
+      if (titleGame && titleGame.key !== gameConfig.key) {
+        console.warn(`[discover] "${pageTitle}" is listed under ${gameConfig.displayName}, saving it as ${titleGame.displayName}`);
+        game = await resolveOtherGame(titleGame);
+        saved = await loadSavedTournaments([pageTitle], game.config, game.match);
+      }
+
+      const normalized = normalizeTournamentPage(pageTitle, wikitext, game.config);
       if (!normalized) {
         errors.push(`${pageTitle}: no Infobox league found (likely not a tournament overview page)`);
         continue;
       }
 
-      const id = await upsertDiscoveredTournament(normalized, gameConfig, gameMatch, savedTournaments);
+      const id = await upsertDiscoveredTournament(normalized, game.match, saved);
       if (!id) continue;
       upserted += 1;
       if (onTournament) onTournament(normalized);
@@ -141,7 +160,7 @@ async function discoverGame(gameConfig, { onTournament } = {}) {
 //
 // A page that is new to the import may still be a saved tournament: see
 // existing-tournament.js. Returns null when nothing was saved.
-async function upsertDiscoveredTournament(normalized, gameConfig, gameMatch, savedTournaments) {
+async function upsertDiscoveredTournament(normalized, gameMatch, savedTournaments) {
   let existing = await Tournaments.findOne({ LiquipediaPageTitle: normalized.LiquipediaPageTitle });
   let link = null;
   if (!existing && savedTournaments) {

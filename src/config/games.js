@@ -15,29 +15,31 @@
 // Rivals of Aether II and Super Smash Bros. Ultimate were removed from the
 // original 14-game list at user request.
 //
-// `startggVideogameId` is intentionally left null here — Phase 0 setup
-// resolves and caches these once via src/startgg/resolve-videogame-ids.js
-// rather than hardcoding guessed IDs.
+// `startggVideogameId` is set for games whose name start.gg's search can't
+// settle: it returns ten similar names and only an exact one is accepted.
+// Without an id a tournament can't be found by name or checked for the right
+// game. The others are resolved once and cached on the Games collection by
+// src/startgg/resolve-videogame-ids.js.
 module.exports = [
   {
     key: 'marvel-tokon',
     liquipediaTitle: 'MARVEL Tōkon: Fighting Souls',
     displayName: 'MARVEL Tōkon: Fighting Souls',
-    startggVideogameId: null,
+    startggVideogameId: 107706, // "Marvel Tokon: Fighting Souls"
     notes: 'Released Aug 6 2026 — very new, mostly showmatch-tier tournaments so far.',
   },
   {
     key: 'avatar-legends',
     liquipediaTitle: 'Avatar Legends',
     displayName: 'Avatar Legends',
-    startggVideogameId: null,
+    startggVideogameId: 114292, // "Avatar Legends: The Fighting Game"
     notes: 'Early access; confirm start.gg videogame entry exists before relying on Phase 2.',
   },
   {
     key: 'invincible-vs',
     liquipediaTitle: 'Invincible VS',
     displayName: 'Invincible VS',
-    startggVideogameId: null,
+    startggVideogameId: 108058, // "Invincible Vs."
     notes: 'No standard Liquipedia game hub page as of Aug 2026 — discovery must use the ' +
       'Category:Invincible VS Competitions fallback (see discover.js), not a hub-page walk. ' +
       'Re-check whether a hub page exists closer to build/run time.',
@@ -58,14 +60,14 @@ module.exports = [
     key: 'tekken-8',
     liquipediaTitle: 'Tekken 8',
     displayName: 'Tekken 8',
-    startggVideogameId: null,
+    startggVideogameId: 49783, // "TEKKEN 8"
     notes: 'User asked for "Turkic 8" — mapped to Tekken 8.',
   },
   {
     key: 'under-night-in-birth-2',
     liquipediaTitle: 'Under Night In-Birth II',
     displayName: 'Under Night In-Birth II',
-    startggVideogameId: null,
+    startggVideogameId: 50203, // "Under Night In-Birth II Sys:Celes"
     notes: 'User asked for "Undernock Inbirth 2". Confirmed live: liquipedia.net/fighters/Under_Night_In-Birth_II. ' +
       'The page\'s intro text calls it "Under Night In-Birth II [Sys:Celes]" as a subtitle, but the actual ' +
       'page/display title is just "Under Night In-Birth II".',
@@ -104,6 +106,6 @@ module.exports = [
     key: 'dbfz',
     liquipediaTitle: 'Dragon Ball FighterZ',
     displayName: 'Dragon Ball FighterZ',
-    startggVideogameId: null,
+    startggVideogameId: 287, // "DRAGON BALL FighterZ"
   },
 ];

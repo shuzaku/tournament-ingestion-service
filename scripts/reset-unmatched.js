@@ -4,12 +4,9 @@
 // Needed after a real bug fix to match-tournament.js (Aug 2026) — a slug-
 // parsing bug and an unscoped fuzzy search meant a lot of GGST tournaments
 // were marked `unmatched` incorrectly on the first live run. Those docs won't
-// get retried on their own: matchAllDiscovered() only queries
-// `SyncStatus: 'discovered'`, so `unmatched` is currently a dead end without
-// this script. (Worth considering whether Phase 2 should eventually retry
-// `unmatched` docs automatically on some cadence — left as a manual step for
-// now so a genuinely-unmatchable tournament, e.g. one that was never
-// registered on start.gg, doesn't get silently re-attempted forever.)
+// get retried on their own: matchAllDiscovered() retries `unmatched`
+// tournaments only until 30 days after the event, so one that was never on
+// start.gg isn't looked for forever. Older ones need this script.
 //
 // Usage:
 //   node scripts/reset-unmatched.js                                # all 12 games

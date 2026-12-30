@@ -365,6 +365,20 @@ async function matchTournament(tournamentDoc, videogameId) {
   }
 }
 
+// Upcoming tournaments often reach the wiki before start.gg, so a failed match
+// is tried again each run until this long after the event.
+const RETRY_DAYS = 30;
+
+/** Which tournaments to look for on start.gg. */
+function toMatchFilter(now = new Date()) {
+  return {
+    $or: [
+      { SyncStatus: 'discovered' },
+      { SyncStatus: 'unmatched', EventDate: { $gte: new Date(now.getTime() - RETRY_DAYS * 86400000) } },
+    ],
+  };
+}
+
 // `gameConfigsByDisplayName` also determines scope: only tournaments whose
 // SourceGame is a key in this map get matched. This matters when running a
 // subset of games (e.g. `npm start -- guilty-gear-strive`) — without this
@@ -373,7 +387,7 @@ async function matchTournament(tournamentDoc, videogameId) {
 // broader run and try to match them with no videogameId.
 async function matchAllDiscovered(gameConfigsByDisplayName) {
   const sourceGames = Array.from(gameConfigsByDisplayName.keys());
-  const discovered = await Tournaments.find({ SyncStatus: 'discovered', SourceGame: { $in: sourceGames } });
+  const discovered = await Tournaments.find({ ...toMatchFilter(), SourceGame: { $in: sourceGames } });
   const results = { matched: 0, unmatched: 0, errors: 0 };
 
   for (const doc of discovered) {
@@ -427,4 +441,4 @@ async function matchAllDiscovered(gameConfigsByDisplayName) {
   return results;
 }
 
-module.exports = { matchTournament, matchAllDiscovered, extractSlug, pickBestImage, isQualifierName };
+module.exports = { matchTournament, matchAllDiscovered, toMatchFilter, extractSlug, pickBestImage, isQualifierName };

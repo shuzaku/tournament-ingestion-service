@@ -113,9 +113,10 @@ beforehand are removed. The rules are in `src/startgg/completion.js`.
 
 ### If you fix a matching bug after a run
 
-`matchAllDiscovered()` only ever queries `SyncStatus: 'discovered'` tournaments
-— once a tournament is `matched`, `synced`, `unmatched`, or `error`, Phase 2
-won't touch it again on its own, even if the code that produced that status
+`matchAllDiscovered()` looks for `SyncStatus: 'discovered'` tournaments, and for
+`unmatched` ones until 30 days after the event, since the wiki often lists an
+event before start.gg does. Once a tournament is `matched`, `synced`, `error`,
+or `unmatched` for longer than that, Phase 2 won't touch it again on its own, even if the code that produced that status
 was buggy. Two real matching bugs got found and fixed this way during initial
 GGST testing (see `TOURNAMENT_INGESTION_PLAN.md` Phase 2 for details), so
 after fixing anything in `src/liquipedia/normalize.js` or
