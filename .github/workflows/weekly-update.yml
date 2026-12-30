@@ -80,6 +80,7 @@ jobs:
       RATING_TIER_2_WEIGHT: "3"
       RATING_TIER_3_WEIGHT: "1"
       RATING_DEFAULT_TIER_WEIGHT: "1"
+      CONSERVATIVE_RATING_K: "2"
     steps:
       - uses: actions/checkout@v4
         with:
