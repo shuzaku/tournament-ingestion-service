@@ -2,8 +2,8 @@
 // Confirmed policy (per user, Aug 2026): flag-and-continue — a low-confidence
 // or missing match never blocks a sync, it just leaves PlayerId: null with
 // MatchMethod: 'unmatched' and gets written to a manual-review log, mirroring
-// the player_merge_plan_*.json pattern already used in
-// MicroServices/delete-unused-player-service/logs/. This module deliberately
+// the unused-players-*.json reports written to
+// MicroServices/player-cleanup-service/logs/. This module deliberately
 // never creates a new Players document — that stays a manual/curated step so
 // one-off tags from small local tournaments don't pollute the Players collection.
 const fs = require('fs');
@@ -69,7 +69,7 @@ async function linkEntrantToPlayer(rawName, startggPlayerId = null) {
 }
 
 // Flushes the accumulated review queue to logs/, same convention as
-// delete-unused-player-service's player_merge_plan_*.json.
+// player-cleanup-service's unused-players-*.json.
 function writeReviewLog() {
   if (reviewQueue.length === 0) return null;
 

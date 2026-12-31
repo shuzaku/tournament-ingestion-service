@@ -225,7 +225,7 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
 ## How it fits into the existing app
 
 - Wire it into `daily-job.bat` (repo root) the same way `Channel Scrapper` and
-  `delete-unused-player-service` are already scheduled via Windows Task
+  `player-cleanup-service` are already scheduled via Windows Task
   Scheduler — add a `cd` + `npm start` block for this service.
 - It reads/writes the same MongoDB Atlas cluster/database as
   `Node-Fighters-Edge` (`Fighters-Edge` db, `cluster0.vdh52.mongodb.net`).

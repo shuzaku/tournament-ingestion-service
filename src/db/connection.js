@@ -1,5 +1,5 @@
 // Same Mongo Atlas connection pattern used by Node-Fighters-Edge and
-// MicroServices/delete-unused-player-service — same cluster, same
+// MicroServices/player-cleanup-service — same cluster, same
 // `Fighters-Edge` database, so this service reads/writes into the app's
 // live collections rather than a separate database.
 const mongoose = require('mongoose');

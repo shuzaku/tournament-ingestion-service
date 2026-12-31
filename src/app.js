@@ -1,7 +1,7 @@
 // Entry point — runs the full Liquipedia -> start.gg -> Mongo pipeline once
 // and exits. Designed to be invoked from daily-job.bat (see
 // TOURNAMENT_INGESTION_PLAN.md Phase 4) alongside the existing Channel
-// Scrapper / delete-unused-player-service jobs, rather than running as its
+// Scrapper / player-cleanup-service jobs, rather than running as its
 // own long-lived daemon — matches how the rest of MicroServices/ is scheduled
 // (Windows Task Scheduler, not an in-process cron).
 //
