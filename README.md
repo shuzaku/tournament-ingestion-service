@@ -237,6 +237,12 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
   match an existing player are left with `PlayerId: null` and written to
   `logs/player_link_review_<timestamp>.json` for manual review (confirmed
   policy: flag and continue, never block a sync).
+- Entrants are looked up once, when their bracket is imported. At the end of each
+  run, unlinked ones are checked again for events with match videos, because the
+  video import makes player pages later. Someone is linked only if a video shows
+  them and their opponent from a set; anyone whose page is tied to a different
+  start.gg account is held back. `node scripts/relink-from-videos.js` lists both
+  without changing anything.
 
 ## StartggPlayerId (used by ranking-service's season power ranking)
 

@@ -16,30 +16,35 @@ const { buildIndex, choosePlayer } = require('./choose-player');
 let cachePromise = null; // players and account links, loaded once per process run
 const reviewQueue = [];
 
+// Players and account links as they are in the database right now.
+function loadPlayers() {
+  return Promise.all([
+    Players.find({}, 'Name Slug').lean(),
+    TournamentEntrant.aggregate([
+      {
+        $match: {
+          StartggPlayerId: { $ne: null },
+          PlayerId: { $ne: null },
+          MatchMethod: { $in: ['manual', 'exact-name', 'exact-slug'] },
+        },
+      },
+      { $group: { _id: { a: '$StartggPlayerId', p: '$PlayerId', m: '$MatchMethod' }, count: { $sum: 1 } } },
+    ]),
+    TournamentEntrant.aggregate([
+      { $match: { NotPlayerId: { $ne: null }, StartggPlayerId: { $ne: null } } },
+      { $group: { _id: { a: '$StartggPlayerId', p: '$NotPlayerId' } } },
+    ]),
+  ]).then(([players, links, separated]) => ({
+    players,
+    index: buildIndex(players, links.map((l) => ({
+      startggPlayerId: l._id.a, playerId: l._id.p, matchMethod: l._id.m, count: l.count,
+    })), separated.map((s) => ({ startggPlayerId: s._id.a, playerId: s._id.p }))),
+  }));
+}
+
 function loadCache() {
   if (!cachePromise) {
-    cachePromise = Promise.all([
-      Players.find({}, 'Name Slug').lean(),
-      TournamentEntrant.aggregate([
-        {
-          $match: {
-            StartggPlayerId: { $ne: null },
-            PlayerId: { $ne: null },
-            MatchMethod: { $in: ['manual', 'exact-name', 'exact-slug'] },
-          },
-        },
-        { $group: { _id: { a: '$StartggPlayerId', p: '$PlayerId', m: '$MatchMethod' }, count: { $sum: 1 } } },
-      ]),
-      TournamentEntrant.aggregate([
-        { $match: { NotPlayerId: { $ne: null }, StartggPlayerId: { $ne: null } } },
-        { $group: { _id: { a: '$StartggPlayerId', p: '$NotPlayerId' } } },
-      ]),
-    ]).then(([players, links, separated]) => ({
-      players,
-      index: buildIndex(players, links.map((l) => ({
-        startggPlayerId: l._id.a, playerId: l._id.p, matchMethod: l._id.m, count: l.count,
-      })), separated.map((s) => ({ startggPlayerId: s._id.a, playerId: s._id.p }))),
-    }));
+    cachePromise = loadPlayers();
     cachePromise.catch(() => { cachePromise = null; });
   }
   return cachePromise;
@@ -88,4 +93,4 @@ function resetReviewQueue() {
   reviewQueue.length = 0;
 }
 
-module.exports = { linkEntrantToPlayer, writeReviewLog, resetReviewQueue };
+module.exports = { loadPlayers, linkEntrantToPlayer, writeReviewLog, resetReviewQueue };

@@ -29,6 +29,7 @@ const { syncBracket } = require('./startgg/fetch-bracket');
 const { syncedTooEarlyFilter } = require('./startgg/completion');
 const { writeReviewLog, resetReviewQueue } = require('./matching/link-players');
 const { resolveGameDoc } = require('./matching/resolve-game-doc');
+const { planRelinks, applyRelinks } = require('./matching/relink-from-videos');
 
 process.on('uncaughtException', (err) => console.error('Uncaught Exception:', err));
 process.on('unhandledRejection', (reason) => console.error('Unhandled Rejection:', reason));
@@ -172,6 +173,18 @@ async function run(games) {
   }
 
   writeReviewLog();
+
+  // Phase 4 — link earlier entrants whose player page was made since. The
+  // import itself is done by now, so a problem here mustn't fail the run.
+  try {
+    console.log('[app] Phase 4: linking entrants seen in match videos');
+    const { links, held } = await planRelinks();
+    await applyRelinks(links);
+    links.forEach((l) => console.log(`[app] linked entrant ${l.entrant._id} "${l.entrant.RawName}" to ${l.playerName} (${l.playerId})`));
+    console.log(`[app] linked ${links.length} entrant(s), held back ${held.length} — list them with scripts/relink-from-videos.js`);
+  } catch (err) {
+    console.error('[app] could not link entrants from videos:', err);
+  }
 
   const elapsedMin = ((Date.now() - startedAt) / 60000).toFixed(1);
   console.log(
