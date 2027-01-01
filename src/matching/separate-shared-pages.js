@@ -68,4 +68,4 @@ function undoSeparations(file) {
   return save(JSON.parse(fs.readFileSync(file, 'utf8')), 'after', 'before');
 }
 
-module.exports = { planSeparations, applySeparations, undoSeparations };
+module.exports = { planSeparations, applySeparations, undoSeparations, save };
