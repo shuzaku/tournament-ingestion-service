@@ -254,6 +254,12 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
   `scripts/split-player-page.js` gives one of them a page of their own. You say
   which start.gg accounts stay and which move; it lists the changes, saves them
   with `--apply`, and can put them back with `--undo`.
+- In mid-2026 a cleanup deleted about 1,700 players who were only in tournament
+  videos. `node scripts/suggest-missing-players.js` works out who they were from
+  the recordings' YouTube descriptions and the bracket times, and writes a list
+  (`--check` measures how often it is right). `scripts/restore-missing-players.js`
+  brings the sure ones back: it lists the changes, saves them with `--apply`, and
+  takes them out again with `--undo`. Names that may be someone else are held.
 
 ## StartggPlayerId (used by ranking-service's season power ranking)
 
