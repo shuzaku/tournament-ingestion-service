@@ -1,8 +1,9 @@
 // Splits a player page shared by two people who use the same name. Some
-// accounts stay, some move to a new page, and the rest come off the page.
+// accounts stay, some move to a new page, and the rest come off the page. Name
+// the ones you aren't sure about with --leave to keep them as they are.
 //
 //   node scripts/split-player-page.js --page <player id> --name "Zero (MX)" \
-//     --keep 111,222 --move 333 [--videos <tournament-match id>,…]
+//     --keep 111,222 --move 333 [--leave 444] [--videos <tournament-match id>,…]
 //
 // Lists the changes only. Add --apply to save them.
 //   node scripts/split-player-page.js --undo <logs/split-….json>
@@ -68,7 +69,7 @@ async function main() {
   if (!page || !name) throw new Error('--page and --name are needed');
   if (await col('players').countDocuments({ Name: name })) throw new Error(`there is already a page called ${name}`);
   const entrants = await col('tournament-entrants').find({ PlayerId: page._id }).toArray();
-  const plan = planSplit(page, entrants, { keep: list('keep').map(Number), move: list('move').map(Number) });
+  const plan = planSplit(page, entrants, { keep: list('keep').map(Number), move: list('move').map(Number), leave: list('leave').map(Number) });
   const videos = await col('tournament-matches').find({ _id: { $in: list('videos').map(oid) }, $or: SIDES.map((s) => ({ [`${s}.Id`]: page._id })) }).toArray();
   if (videos.length !== list('videos').length) throw new Error('some of those videos are not on this page');
 
@@ -77,6 +78,7 @@ async function main() {
   console.log(`  stay: ${count(plan.keep)}`);
   console.log(`  move to a new page, ${name}: ${count(plan.move)}, and ${videos.length} video(s)`);
   console.log(`  come off the page: ${count(plan.off)}`);
+  if (plan.left.length) console.log(`  left as they are: ${count(plan.left)}`);
   console.log(`  left alone, no start.gg account: ${plan.noAccount.length} result(s)`);
   if (!process.argv.includes('--apply')) {
     console.log('\nNothing was changed. Add --apply to save.');

@@ -12,7 +12,10 @@ assert.deepStrictEqual(plan.keep[0].after, { PlayerId: 'P', MatchMethod: 'manual
 assert.deepStrictEqual(plan.move[0].after, { PlayerId: 'NEW', MatchMethod: 'manual', MatchConfidence: 1, NotPlayerId: 'P' });
 assert.deepStrictEqual(plan.off[0].after, { PlayerId: null, MatchMethod: 'unmatched', MatchConfidence: 1, NotPlayerId: 'P' });
 assert.deepStrictEqual(plan.off[0].before, { PlayerId: 'P', MatchMethod: 'exact-name', MatchConfidence: 1, NotPlayerId: null });
-assert.throws(() => planSplit(page, entrants, { keep: [1], move: [1] }), /both/);
+assert.throws(() => planSplit(page, entrants, { keep: [1], move: [1] }), /named twice/);
 assert.throws(() => planSplit(page, entrants, { keep: [1], move: [99] }), /not on this page/);
 assert.throws(() => planSplit(page, entrants, { keep: [1], move: [] }), /at least one/);
-console.log('split-page: 8 checks passed');
+const unsure = planSplit(page, entrants, { keep: [1], move: [2], leave: [3] });
+assert.deepStrictEqual([ids(unsure.left), ids(unsure.off)], ['e3', '']);
+assert.throws(() => planSplit(page, entrants, { keep: [1], move: [2], leave: [2] }), /named twice/);
+console.log('split-page: 10 checks passed');
