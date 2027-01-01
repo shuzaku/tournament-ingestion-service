@@ -243,6 +243,9 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
   them and their opponent from a set; anyone whose page is tied to a different
   start.gg account is held back. `node scripts/relink-from-videos.js` lists both
   without changing anything.
+- Before December 2026 the import linked the closest name when none matched.
+  `node scripts/unlink-wrong-players.js` lists the results that put on a page
+  known to be someone else's, and removes them with `--apply`.
 
 ## StartggPlayerId (used by ranking-service's season power ranking)
 
