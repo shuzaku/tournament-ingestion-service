@@ -23,9 +23,10 @@ const most = (list) => {
  *          account = start.gg account of the bracket entrant, linkedTo = page it is on
  * pages:   [{ id, name, accounts: Set, games: Set }]
  * skip:    Set of missing ids to leave alone
+ * decisions: { [held name]: { join: pageId } or { create: name } }
  * Returns { create, join, hold }, each [{ name, ids, videos, ... }]
  */
-function planRestoredPlayers({ rows, pages, skip = new Set() }) {
+function planRestoredPlayers({ rows, pages, skip = new Set(), decisions = {} }) {
   const people = new Map();
   for (const r of rows) {
     if (!USABLE.has(r.sureness) || skip.has(r.missingId)) continue;
@@ -96,6 +97,21 @@ function planRestoredPlayers({ rows, pages, skip = new Set() }) {
     if (near) { hold('a page in this game has almost the same name', near.p); continue; }
     out.create.push(g);
   }
+
+  // A person's decision about someone who was held.
+  out.hold = out.hold.filter((g) => {
+    const d = decisions[g.name];
+    if (!d) return true;
+    if (d.join) {
+      const page = byId.get(d.join);
+      if (!page) throw new Error(`${g.name}: there is no page ${d.join}`);
+      out.join.push({ ...g, page: { id: page.id, name: page.name }, why: 'decided by hand' });
+    } else {
+      if (pages.some((p) => p.name.toLowerCase() === d.create.toLowerCase())) throw new Error(`${g.name}: there is already a page called ${d.create}`);
+      out.create.push({ ...g, name: d.create, page: null, reason: 'decided by hand' });
+    }
+    return false;
+  });
 
   // Nobody plays themselves.
   const target = new Map();

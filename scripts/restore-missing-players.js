@@ -6,6 +6,8 @@
 //   node scripts/restore-missing-players.js --undo <logs/restored-players-….json>
 //
 //   --skip <missing id>,…   leave these alone
+//   --decisions <file>      what to do with held players, as JSON:
+//                           {"Name": {"join": "<page id>"}, "Other": {"create": "Page name"}}
 //   --list <file>           another list than logs/missing-players-preview.json
 require('dotenv').config({ quiet: true });
 const fs = require('fs');
@@ -82,7 +84,10 @@ async function main() {
   }
 
   const { rows, stale, pages, slugs, allVideos, games } = await load();
-  const plan = planRestoredPlayers({ rows, pages: [...pages.values()], skip: new Set((arg('skip') || '').split(',').filter(Boolean)) });
+  const decisions = arg('decisions') ? JSON.parse(fs.readFileSync(arg('decisions'), 'utf8')) : {};
+  const plan = planRestoredPlayers({ rows, pages: [...pages.values()], skip: new Set((arg('skip') || '').split(',').filter(Boolean)), decisions });
+  const unused = Object.keys(decisions).filter((n) => plan.hold.some((g) => g.name === n) || ![...plan.create, ...plan.join].some((g) => g.names.includes(n) || g.name === n));
+  if (unused.length) throw new Error(`decisions that were not used: ${unused.join(', ')}`);
   const changes = buildChanges(plan, rows, { slugs });
 
   // What the site would look like afterwards.

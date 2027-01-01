@@ -57,4 +57,15 @@ test('nobody ends up playing themselves', () => {
 test('unsure, unnamed and skipped rows are ignored', () => {
   assert.deepEqual(counts(plan([row('m1', 'x', 'A', { sureness: 'Check' }), row('m2', 'y', null, { sureness: 'Not found' }), row('m3', 'z', 'B')], [], new Set(['z']))), [0, 0, 0]);
 });
+test('a decision settles a held player', () => {
+  const rows = [row('m1', 'x', 'Kuro')]; const pages = [page('p', 'kuro', [], ['g2'])];
+  const go = (d) => planRestoredPlayers({ rows, pages, decisions: { Kuro: d } });
+  assert.equal(go({ join: 'p' }).join[0].page.id, 'p');
+  assert.equal(go({ create: 'Kuro (Rivals)' }).create[0].name, 'Kuro (Rivals)');
+  assert.throws(() => go({ create: 'KURO' }), /already a page/); assert.throws(() => go({ join: 'zz' }), /no page/);
+});
+test('a decision cannot make someone play themselves', () => {
+  const p = planRestoredPlayers({ rows: [row('m1', 'x', 'Kuro', { opponentId: 'p' })], pages: [page('p', 'kuro', [], ['g2'])], decisions: { Kuro: { join: 'p' } } });
+  assert.deepEqual(counts(p), [0, 0, 1]);
+});
 console.log(`${n} tests passed`);
