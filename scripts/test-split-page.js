@@ -18,4 +18,9 @@ assert.throws(() => planSplit(page, entrants, { keep: [1], move: [] }), /at leas
 const unsure = planSplit(page, entrants, { keep: [1], move: [2], leave: [3] });
 assert.deepStrictEqual([ids(unsure.left), ids(unsure.off)], ['e3', '']);
 assert.throws(() => planSplit(page, entrants, { keep: [1], move: [2], leave: [2] }), /named twice/);
-console.log('split-page: 10 checks passed');
+const loose = [2, 1, 9, null].map((a, i) => ({ _id: `u${i}`, StartggPlayerId: a, MatchMethod: 'unmatched', MatchConfidence: 0 }));
+const claimed = planSplit(page, entrants, { keep: [1], move: [2] }, { unlinked: loose });
+assert.deepStrictEqual([ids(claimed.keep), ids(claimed.move), ids(claimed.off)], ['e0 e1 u1', 'e2 u0', 'e3']);
+assert.deepStrictEqual([claimed.keep[2].before.PlayerId, claimed.keep[2].after.PlayerId, claimed.move[1].after.PlayerId], [null, 'P', 'NEW']);
+assert.strictEqual(planSplit(page, entrants, { keep: [1], move: [2] }, { existing: true }).move[0].after.MatchMethod, 'account');
+console.log('split-page: 13 checks passed');
