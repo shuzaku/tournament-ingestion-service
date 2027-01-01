@@ -51,8 +51,9 @@ function buildIndex(players, accountLinks, separated = []) {
   }
   const byAccount = new Map();
   for (const [account, forAccount] of totals) {
-    const [best] = Array.from(forAccount.values()).sort((a, b) => b.manual - a.manual || b.count - a.count);
-    byAccount.set(account, best);
+    const [best, next] = Array.from(forAccount.values()).sort((a, b) => b.manual - a.manual || b.count - a.count);
+    const tied = Boolean(next) && next.manual === best.manual && next.count === best.count;
+    byAccount.set(account, { ...best, tied });
   }
 
   const notPlayer = new Set(separated.map((s) => `${s.startggPlayerId}/${s.playerId}`));

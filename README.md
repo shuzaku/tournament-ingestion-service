@@ -246,6 +246,10 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
 - Before December 2026 the import linked the closest name when none matched.
   `node scripts/unlink-wrong-players.js` lists the results that put on a page
   known to be someone else's, and removes them with `--apply`.
+- New accounts are linked by name, so strangers with the same name can land on one
+  page. Each run takes them off again when it is clear whose page it is and that
+  they are someone else, and marks them (`NotPlayerId`) so they stay off.
+  `node scripts/separate-shared-pages.js` lists them without changing anything.
 
 ## StartggPlayerId (used by ranking-service's season power ranking)
 

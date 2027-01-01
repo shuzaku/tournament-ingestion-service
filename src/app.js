@@ -29,6 +29,7 @@ const { syncBracket } = require('./startgg/fetch-bracket');
 const { syncedTooEarlyFilter } = require('./startgg/completion');
 const { writeReviewLog, resetReviewQueue } = require('./matching/link-players');
 const { resolveGameDoc } = require('./matching/resolve-game-doc');
+const { planSeparations, applySeparations } = require('./matching/separate-shared-pages');
 const { planRelinks, applyRelinks } = require('./matching/relink-from-videos');
 
 process.on('uncaughtException', (err) => console.error('Uncaught Exception:', err));
@@ -174,10 +175,24 @@ async function run(games) {
 
   writeReviewLog();
 
-  // Phase 4 — link earlier entrants whose player page was made since. The
-  // import itself is done by now, so a problem here mustn't fail the run.
+  // Phase 4 — the import links new accounts by name, so strangers can land on
+  // the page of someone with the same one. The import itself is done by now, so
+  // a problem here or in phase 5 mustn't fail the run.
   try {
-    console.log('[app] Phase 4: linking entrants seen in match videos');
+    console.log('[app] Phase 4: separating players who share a name');
+    const plan = await planSeparations();
+    const { count } = await applySeparations(plan);
+    [...plan.strangers, ...plan.elsewhere].forEach((r) => {
+      console.log(`[app] took account ${r.account.id} (${r.account.entrants.length} result(s)) off ${r.player.Name} (${r.player._id})${r.targetName ? `, moved to ${r.targetName}` : ''}: ${r.reason}`);
+    });
+    console.log(`[app] changed ${count} result(s) — see scripts/separate-shared-pages.js`);
+  } catch (err) {
+    console.error('[app] could not separate players who share a name:', err);
+  }
+
+  // Phase 5 — link earlier entrants whose player page was made since.
+  try {
+    console.log('[app] Phase 5: linking entrants seen in match videos');
     const { links, held } = await planRelinks();
     await applyRelinks(links);
     links.forEach((l) => console.log(`[app] linked entrant ${l.entrant._id} "${l.entrant.RawName}" to ${l.playerName} (${l.playerId})`));
