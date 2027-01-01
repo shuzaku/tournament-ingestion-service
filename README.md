@@ -250,6 +250,10 @@ Deliberately not guessed at — a wrong 1st place is worse than no 1st place.
   page. Each run takes them off again when it is clear whose page it is and that
   they are someone else, and marks them (`NotPlayerId`) so they stay off.
   `node scripts/separate-shared-pages.js` lists them without changing anything.
+- When two people share a page and the check above can't tell whose it is,
+  `scripts/split-player-page.js` gives one of them a page of their own. You say
+  which start.gg accounts stay and which move; it lists the changes, saves them
+  with `--apply`, and can put them back with `--undo`.
 
 ## StartggPlayerId (used by ranking-service's season power ranking)
 
